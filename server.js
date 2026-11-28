@@ -164,7 +164,7 @@ const ACH_CHECKS = [
     ['curious',       c => c.triedCalculator],
     ['stubborn',      c => c.flags.includes('stubborn')],
     ['accountant',    c => c.flags.includes('accountant')],
-    ['jeweler',       c => c.medal === 'gold' && c.hints === 0 && ['fraction_simplify_hard', 'fraction_add_sub', 'mixed_add_sub'].includes(c.topicId)]
+    ['jeweler',       c => c.medal === 'gold' && c.hints === 0 && ['fraction_simplify_hard', 'fraction_add_sub', 'mixed_add_sub','fraction_mult_full'].includes(c.topicId)]
 ];
 
 function evaluateAchievements(ctx, owned) {
@@ -622,8 +622,9 @@ app.get('/admin', adminAuth, (req, res) => {
             const totalStudents = rated.length;
             const classOptions = classRows.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
 
-			const topicNames = { factor: 'Множители', nod: 'НОД', nok: 'НОК', fraction_basics: 'Дроби', fraction_simplify: 'Простое сокращение', fraction_simplify_hard: 'Сокращение дробей', mixed_to_improper: 'В неправильную', improper_to_mixed: 'Выделение целого', fraction_equiv: 'Новый знаменатель', fraction_compare: 'Сравнение', fraction_mult_cross: 'Умножение и крест', fraction_add_sub: 'Сложение и вычитание дробей', mixed_add_sub: 'Смешанные числа (+ / -)' };
-            const style = `<style>
+            
+			const ACTIVE_TOPICS = ['fraction_simplify_hard', 'fraction_mult_full', 'mixed_add_sub'];
+			const topicNames = { factor: 'Множители', nod: 'НОД', nok: 'НОК', fraction_basics: 'Дроби', fraction_simplify: 'Простое сокращение', fraction_simplify_hard: 'Сокращение дробей', mixed_to_improper: 'В неправильную', improper_to_mixed: 'Выделение целого', fraction_equiv: 'Новый знаменатель', fraction_compare: 'Сравнение', fraction_mult_cross: 'Умножение и крест', fraction_add_sub: 'Сложение и вычитание дробей', mixed_add_sub: 'Смешанные числа (+ / -)', fraction_mult_full: 'Умножение дробей' };			const style = `<style>
                 body{font-family:sans-serif; padding:20px; color:#333; background:#f9fbfc;}
                 h2{margin-top:0;}
                 .dashboard{background:#eaf3ff; border:1px solid #cfe1ff; border-radius:10px; padding:14px 18px; margin-bottom:16px; font-size:1.1rem;}
@@ -696,32 +697,39 @@ app.get('/admin', adminAuth, (req, res) => {
                 const todayMedals = Object.values(byDay[today] || {});
                 const status = todayMedals.includes('gold') ? '✅' : (todayMedals.includes('silver') ? '☑️' : '❌');
 
-                let weekHtml = '';
+				let weekHtml = '';
                 let uniqueGoldsWeek = 0;
                 let activeDays = 0;
+                let fullActualDays = 0;
 
                 weekDays.forEach(dateStr => {
                     const dayData = byDay[dateStr];
                     if (dayData && Object.keys(dayData).length > 0) {
                         activeDays++;
+                        const isFullActual = ACTIVE_TOPICS.every(tid => dayData[tid] === 'gold');
+                        if (isFullActual) fullActualDays++;
+
                         let dayItems = [];
                         for (const [topic, medal] of Object.entries(dayData)) {
                             if (medal === 'gold') uniqueGoldsWeek++;
                             dayItems.push(`${medal === 'gold' ? '🥇' : '🥈'} ${topicNames[topic] || topic}`);
                         }
                         const fmtDate = dateStr.slice(8, 10) + '.' + dateStr.slice(5, 7);
-                        weekHtml += `<div style="margin-bottom:4px;"><b>${fmtDate}:</b> ${dayItems.join(', ')}</div>`;
+                        weekHtml += `<div style="margin-bottom:4px;"><b>${fmtDate}${isFullActual ? ' ✅' : ''}:</b> ${dayItems.join(', ')}</div>`;
                     }
                 });
 
-                const grade10 = activeDays >= 5 ? '<span style="color:#16a34a; background:#dcfce7; padding:2px 6px; border-radius:4px; font-size:0.85rem; margin-left:6px;">Оценка: 10</span>' : '';
+                const gradeBadge = fullActualDays >= 3
+                    ? '<span style="color:#16a34a; background:#dcfce7; padding:2px 6px; border-radius:4px; font-size:0.85rem; margin-left:6px;">Оценка: 10</span>'
+                    : (fullActualDays > 0 ? `<span style="color:#2563eb; background:#dbeafe; padding:2px 6px; border-radius:4px; font-size:0.8rem; margin-left:6px;">Зачёт: ${fullActualDays}/3</span>` : '');
 
-				const weekCell = weekHtml
+                const weekCell = weekHtml
                     ? `<details>
-                         <summary>Заходил: <b>${activeDays} дн.</b> | В зачёт: ${uniqueGoldsWeek} 🥇 ${grade10}</summary>
+                         <summary>Полных дн.: <b>${fullActualDays}/3</b> | Всего: ${activeDays} дн. (${uniqueGoldsWeek} 🥇) ${gradeBadge}</summary>
                          <div class="day-details">${weekHtml}</div>
                        </details>`
                     : `<span style="color:#aaa; font-size:0.85rem;">Нет активности</span>`;
+					
                 const test = isTestStudent(r);
                 const devHash = deviceMap.byStudent[r.id];
                 const devInfo = devHash ? deviceMap.byDevice[devHash] : null;
