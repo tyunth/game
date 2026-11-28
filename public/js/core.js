@@ -272,11 +272,12 @@ function nextTask() {
         if (kbEl) kbEl.style.display = 'grid';
     }
 
+	if (t.html) {
+        ansCont.innerHTML = t.html;
+    }
     if (topic.render) {
         topic.render(t, { svgCont, ansCont });
-    } else if (t.html) {
-        ansCont.innerHTML = t.html;
-    } else {
+    } else if (!t.html) {
         ansCont.style.borderBottom = '3px solid var(--primary)';
         updateDisplay();
     }
