@@ -75,7 +75,6 @@ window.TOPICS['mixed_add_sub'] = {
             box.innerHTML = `<div style="font-size:0.95rem; color:var(--muted); margin-bottom:8px;">Шаг 1: Общий знаменатель для ${t.d1} и ${t.d2}</div>
                 <div class="input-active" id="inp-mx-den" style="width:75px; height:50px; font-size:1.8rem; display:flex; align-items:center; justify-content:center; border:2px dashed var(--primary); border-radius:10px;">?</div>`;
         } else if (t.phase === 'nums') {
-            // Без лишних кликов: если знаменатель не изменился, числитель уже подставлен
             t.lockN1 = (t.commonDen === t.d1);
             t.lockN2 = (t.commonDen === t.d2);
             t.userN1 = t.lockN1 ? t.n1 : null;
@@ -107,7 +106,8 @@ window.TOPICS['mixed_add_sub'] = {
                     <span class="frac-part"><div class="input-num input-active" id="inp-mx-borrow" style="min-width:55px; min-height:44px; font-size:1.7rem;">?</div><div class="frac-den">${t.commonDen}</div></span>
                 </div>`;
         } else if (t.phase === 'final') {
-            t.userFinW = null; t.userFinN = null; t.userFinD = null;
+            // Знаменатель в ответе предзаполнен (t.commonDen)
+            t.userFinW = null; t.userFinN = null; t.userFinD = t.commonDen;
             state.inputFocus = 'fw';
             const leftPreview = fmtMixedHTML(t.w1, t.curN1, t.commonDen);
             const rightPreview = fmtMixedHTML(t.w2, t.curN2, t.commonDen);
@@ -120,11 +120,10 @@ window.TOPICS['mixed_add_sub'] = {
                     <div class="input-whole input-active" id="inp-mx-fw" onclick="setMixedFocus('fw')" style="min-width:55px; min-height:55px; font-size:1.8rem; margin-right:6px;">?</div>
                     <div class="input-frac" style="font-size:1.6rem;">
                         <div class="input-num" id="inp-mx-fn" onclick="setMixedFocus('fn')" style="min-width:50px; min-height:42px;">?</div>
-                        <div class="input-den" id="inp-mx-fd" onclick="setMixedFocus('fd')" style="min-width:50px; min-height:42px;">?</div>
+                        <div class="frac-den" style="min-width:50px; min-height:42px; color:var(--text);">${t.commonDen}</div>
                     </div>
                 </div>`;
         } else if (t.phase === 'reduce') {
-            // Этап А доводки: сначала сокращаем (целая часть зафиксирована!)
             t.userFinN = null; t.userFinD = null;
             state.inputFocus = 'fn';
             const rawPreview = fmtMixedHTML(t.rawW, t.rawN, t.rawD);
@@ -142,7 +141,6 @@ window.TOPICS['mixed_add_sub'] = {
                     </div>
                 </div>`;
         } else if (t.phase === 'mixed') {
-            // Этап Б доводки: выделение целой части (знаменатель зафиксирован!)
             t.userFinW = null; t.userFinN = null;
             state.inputFocus = 'fw';
             const rawPreview = fmtMixedHTML(t.rawW, t.rawN, t.rawD);
@@ -186,7 +184,7 @@ window.TOPICS['mixed_add_sub'] = {
         if (['final', 'reduce', 'mixed'].includes(t.phase)) {
             if (state.inputFocus === 'fw') t.userFinW = null;
             if (state.inputFocus === 'fn') t.userFinN = null;
-            if (state.inputFocus === 'fd') t.userFinD = null;
+            if (state.inputFocus === 'fd' && t.phase !== 'final') t.userFinD = null;
         }
     },
     onEnter(t) {
@@ -228,22 +226,20 @@ window.TOPICS['mixed_add_sub'] = {
             return;
         }
         if (t.phase === 'final') {
-            if (t.userFinW === null || t.userFinN === null || t.userFinD === null) {
+            if (t.userFinW === null || t.userFinN === null) {
                 if (t.userFinW !== null && t.userFinN === null) setMixedFocus('fn');
-                else if (t.userFinN !== null && t.userFinD === null) setMixedFocus('fd');
                 return;
             }
-            if (t.userFinD === 0) return handleResult(false, '0');
 
             const expectedTotalNum = t.isAdd
                 ? ((t.w1 + t.w2) * t.commonDen + t.curN1 + t.curN2)
                 : ((t.w1 - t.w2) * t.commonDen + t.curN1 - t.curN2);
-            const userTotalNum = t.userFinW * t.userFinD + t.userFinN;
-            if (userTotalNum * t.commonDen !== expectedTotalNum * t.userFinD) {
-                return handleResult(false, `${t.userFinW} ${t.userFinN}/${t.userFinD}`);
+            const userTotalNum = t.userFinW * t.commonDen + t.userFinN;
+            if (userTotalNum !== expectedTotalNum) {
+                return handleResult(false, `${t.userFinW} ${t.userFinN}/${t.commonDen}`);
             }
 
-            t.rawW = t.userFinW; t.rawN = t.userFinN; t.rawD = t.userFinD;
+            t.rawW = t.userFinW; t.rawN = t.userFinN; t.rawD = t.commonDen;
             const g = getGCD(t.rawN, t.rawD);
 
             if (t.rawN > 0 && g > 1) {

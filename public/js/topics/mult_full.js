@@ -8,21 +8,22 @@ window.TOPICS['fraction_mult_full'] = {
         }
         const mode = state.multQueue.pop();
 
-        let bN0 = randomInt(1, 5), bD1 = randomInt(1, 5); while (getGCD(bN0, bD1) !== 1) bD1 = randomInt(1, 5);
-        let bN1 = randomInt(1, 5), bD0 = randomInt(1, 5); while (getGCD(bN1, bD0) !== 1) bD0 = randomInt(1, 5);
-        const m1 = randomInt(2, 5), m2 = randomInt(2, 5);
-
         let w0 = 0, rem0 = 0, d0 = 1, w1 = 0, rem1 = 0, d1 = 1;
         let n0 = 1, n1 = 1;
 
         if (mode === 'frac_frac') {
+            let bN0 = randomInt(1, 5), bD1 = randomInt(1, 5); while (getGCD(bN0, bD1) !== 1) bD1 = randomInt(1, 5);
+            let bN1 = randomInt(1, 5), bD0 = randomInt(1, 5); while (getGCD(bN1, bD0) !== 1) bD0 = randomInt(1, 5);
+            const m1 = randomInt(2, 5), m2 = randomInt(2, 5);
             d0 = bD0 * m2; d1 = bD1 * m1;
             n0 = bN0 * m1; n1 = bN1 * m2;
             if (n0 >= d0) n0 = Math.max(1, d0 - 1);
             if (n1 >= d1) n1 = Math.max(1, d1 - 1);
             rem0 = n0; rem1 = n1;
         } else if (mode === 'nat_mixed') {
-            // Натуральное число (d=1) * смешанное (гарантированное сокращение на m1)
+            const m1 = randomInt(2, 5);
+            const bN0 = randomInt(1, 5);
+            let bD1 = randomInt(2, 5); while (getGCD(bN0, bD1) !== 1) bD1 = randomInt(2, 5);
             d0 = 1; n0 = bN0 * m1; w0 = n0;
             d1 = bD1 * m1;
             n1 = d1 + randomInt(1, d1 - 1);
@@ -31,21 +32,25 @@ window.TOPICS['fraction_mult_full'] = {
                 [w0, rem0, d0, n0, w1, rem1, d1, n1] = [w1, rem1, d1, n1, w0, rem0, d0, n0];
             }
         } else {
-            // Смешанное * смешанное с гарантированным сокращением крест-накрест
-            d0 = bD0 * m2;
-            n0 = bN0 * m1;
-            if (n0 <= d0) n0 += d0 * Math.ceil((d0 - n0 + 1) / d0);
-            w0 = Math.floor(n0 / d0); rem0 = n0 % d0;
-            if (rem0 === 0) { n0 += m1; w0 = Math.floor(n0 / d0); rem0 = n0 % d0; }
+            // Смешанное * смешанное: гарантируем ненулевой остаток (rem > 0) и сокращение крест-накрест
+            let guard = 0;
+            do {
+                let bN0 = randomInt(1, 5), bD1 = randomInt(2, 5); while (getGCD(bN0, bD1) !== 1) bD1 = randomInt(2, 5);
+                let bN1 = randomInt(1, 5), bD0 = randomInt(2, 5); while (getGCD(bN1, bD0) !== 1) bD0 = randomInt(2, 5);
+                const m1 = randomInt(2, 5), m2 = randomInt(2, 5);
 
-            d1 = bD1 * m1;
-            n1 = bN1 * m2;
-            if (n1 <= d1) n1 += d1 * Math.ceil((d1 - n1 + 1) / d1);
-            w1 = Math.floor(n1 / d1); rem1 = n1 % d1;
-            if (rem1 === 0) { n1 += m2; w1 = Math.floor(n1 / d1); rem1 = n1 % d1; }
+                d0 = bD0 * m2;
+                n0 = bN0 * m1;
+                if (n0 <= d0) n0 += d0 * randomInt(1, 2);
+                w0 = Math.floor(n0 / d0); rem0 = n0 % d0;
+
+                d1 = bD1 * m1;
+                n1 = bN1 * m2;
+                if (n1 <= d1) n1 += d1 * randomInt(1, 2);
+                w1 = Math.floor(n1 / d1); rem1 = n1 % d1;
+            } while ((rem0 === 0 || rem1 === 0) && ++guard < 60);
         }
 
-        // Переводить нужно ТОЛЬКО настоящие смешанные числа (где есть и целое > 0, и знаменатель > 1)
         const conv0 = (w0 > 0 && d0 > 1);
         const conv1 = (w1 > 0 && d1 > 1);
         const needsConvert = (conv0 || conv1);
@@ -81,7 +86,6 @@ window.TOPICS['fraction_mult_full'] = {
         state.currentInput = '';
 
         if (t.phase === 'convert') {
-            // Без лишних кликов: обыкновенную дробь или натуральное число не заставляем вводить
             t.userConv0 = t.conv0 ? null : t.state.n0;
             t.userConv1 = t.conv1 ? null : t.state.n1;
             state.inputFocus = t.conv0 ? 'c0' : 'c1';
@@ -105,7 +109,6 @@ window.TOPICS['fraction_mult_full'] = {
                 this.render(t);
                 return;
             }
-            // Если один из знаменателей равен 1 (натуральное число), не рисуем лишнюю "× 1" снизу
             const denHtml = t.state.d0 === 1
                 ? `<span class="cross-el" id="mf-d1" onclick="selMultCross('d1')">${t.state.d1}</span>`
                 : (t.state.d1 === 1
@@ -123,20 +126,32 @@ window.TOPICS['fraction_mult_full'] = {
                     <div class="input-active" id="inp-mf-div" style="margin:8px auto; width:70px; height:48px; font-size:1.7rem; display:flex; justify-content:center; align-items:center; border:2px dashed var(--primary); border-radius:10px; background:#eff6ff;">?</div>
                 </div>`;
         } else if (t.phase === 'mul_raw') {
-            t.userFinN = null; t.userFinD = null;
-            state.inputFocus = 'fn';
-            const denText = t.state.d0 === 1 ? `${t.state.d1}` : (t.state.d1 === 1 ? `${t.state.d0}` : `${t.state.d0} × ${t.state.d1}`);
-            box.innerHTML = `<div style="font-size:0.95rem; color:var(--success); font-weight:bold; margin-bottom:8px;">Перемножь остатки:</div>
-                <div class="frac-block" style="font-size:2.2rem;">
-                    <span class="frac-part"><span class="frac-num">${t.state.n0} × ${t.state.n1}</span><span class="frac-den">${denText}</span></span>
-                    <span style="margin:0 10px;">=</span>
-                    <div class="input-frac" style="font-size:1.8rem;">
-                        <div class="input-num input-active" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:55px; min-height:46px;">?</div>
-                        <div class="input-den" id="inp-mf-fd" onclick="setMultFullFocus('fd')" style="min-width:55px; min-height:46px;">?</div>
-                    </div>
-                </div>`;
+            const isWholeOnly = (t.state.d0 === 1 && t.state.d1 === 1);
+            if (isWholeOnly) {
+                // В знаменателе осталась 1 -> показываем одно поле ввода только для целой части
+                t.userFinW = null; t.userFinN = 0; t.userFinD = 1;
+                state.inputFocus = 'fw';
+                box.innerHTML = `<div style="font-size:0.95rem; color:var(--success); font-weight:bold; margin-bottom:8px;">В знаменателе осталась 1! Перемножь числители:</div>
+                    <div class="frac-block" style="font-size:2.2rem; align-items:center;">
+                        <span>${t.state.n0} × ${t.state.n1}</span>
+                        <span style="margin:0 10px;">=</span>
+                        <div class="input-whole input-active" id="inp-mf-fw" style="min-width:65px; min-height:55px; font-size:1.9rem;">?</div>
+                    </div>`;
+            } else {
+                t.userFinN = null; t.userFinD = null;
+                state.inputFocus = 'fn';
+                const denText = t.state.d0 === 1 ? `${t.state.d1}` : (t.state.d1 === 1 ? `${t.state.d0}` : `${t.state.d0} × ${t.state.d1}`);
+                box.innerHTML = `<div style="font-size:0.95rem; color:var(--success); font-weight:bold; margin-bottom:8px;">Перемножь остатки:</div>
+                    <div class="frac-block" style="font-size:2.2rem;">
+                        <span class="frac-part"><span class="frac-num">${t.state.n0} × ${t.state.n1}</span><span class="frac-den">${denText}</span></span>
+                        <span style="margin:0 10px;">=</span>
+                        <div class="input-frac" style="font-size:1.8rem;">
+                            <div class="input-num input-active" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:55px; min-height:46px;">?</div>
+                            <div class="input-den" id="inp-mf-fd" onclick="setMultFullFocus('fd')" style="min-width:55px; min-height:46px;">?</div>
+                        </div>
+                    </div>`;
+            }
         } else if (t.phase === 'reduce') {
-            // Этап А: сначала сокращаем
             t.userFinN = null; t.userFinD = null;
             state.inputFocus = 'fn';
             box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
@@ -151,21 +166,34 @@ window.TOPICS['fraction_mult_full'] = {
                     </div>
                 </div>`;
         } else if (t.phase === 'mixed') {
-            // Этап Б: выделение целой части (знаменатель зафиксирован!)
-            t.userFinW = null; t.userFinN = null;
+            const exactWhole = (t.rawN % t.rawD === 0);
+            t.userFinW = null; t.userFinN = exactWhole ? 0 : null;
             state.inputFocus = 'fw';
-            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                    ✅ Теперь выдели целую часть (если остаток 0 — введи 0):
-                </div>
-                <div class="frac-block" style="font-size:2rem; align-items:center;">
-                    <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
-                    <span style="margin:0 10px;">=</span>
-                    <div class="input-whole input-active" id="inp-mf-fw" onclick="setMultFullFocus('fw')" style="min-width:52px; min-height:52px; font-size:1.7rem; margin-right:6px;">?</div>
-                    <div class="input-frac" style="font-size:1.5rem;">
-                        <div class="input-num" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:48px; min-height:40px;">?</div>
-                        <div class="frac-den" style="min-width:48px; min-height:40px; color:var(--text);">${t.rawD}</div>
+
+            if (exactWhole) {
+                // Делится нацело -> одно поле ввода только для целой части
+                box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
+                        ✅ Числитель делится на знаменатель нацело! Введи целое число:
                     </div>
-                </div>`;
+                    <div class="frac-block" style="font-size:2rem; align-items:center;">
+                        <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
+                        <span style="margin:0 10px;">=</span>
+                        <div class="input-whole input-active" id="inp-mf-fw" style="min-width:60px; min-height:52px; font-size:1.8rem;">?</div>
+                    </div>`;
+            } else {
+                box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
+                        ✅ Теперь выдели целую часть:
+                    </div>
+                    <div class="frac-block" style="font-size:2rem; align-items:center;">
+                        <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
+                        <span style="margin:0 10px;">=</span>
+                        <div class="input-whole input-active" id="inp-mf-fw" onclick="setMultFullFocus('fw')" style="min-width:52px; min-height:52px; font-size:1.7rem; margin-right:6px;">?</div>
+                        <div class="input-frac" style="font-size:1.5rem;">
+                            <div class="input-num" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:48px; min-height:40px;">?</div>
+                            <div class="frac-den" style="min-width:48px; min-height:40px; color:var(--text);">${t.rawD}</div>
+                        </div>
+                    </div>`;
+            }
         }
     },
     onNum(t, num) {
@@ -220,11 +248,16 @@ window.TOPICS['fraction_mult_full'] = {
             return;
         }
         if (t.phase === 'mul_raw') {
+            const expN = t.state.n0 * t.state.n1, expD = t.state.d0 * t.state.d1;
+            if (expD === 1) {
+                if (t.userFinW === null) return;
+                return handleResult(t.userFinW === expN, `${t.userFinW}`);
+            }
+
             if (t.userFinN === null || t.userFinD === null) {
                 if (t.userFinN !== null && t.userFinD === null) setMultFullFocus('fd');
                 return;
             }
-            const expN = t.state.n0 * t.state.n1, expD = t.state.d0 * t.state.d1;
             if (t.userFinN !== expN || t.userFinD !== expD) return handleResult(false, `${t.userFinN}/${t.userFinD}`);
 
             t.rawN = expN; t.rawD = expD;
@@ -259,11 +292,15 @@ window.TOPICS['fraction_mult_full'] = {
             return handleResult(true, `${expN}/${expD}`);
         }
         if (t.phase === 'mixed') {
+            const expW = Math.floor(t.rawN / t.rawD), expN = t.rawN % t.rawD;
+            if (expN === 0) {
+                if (t.userFinW === null) return;
+                return handleResult(t.userFinW === expW, `${t.userFinW}`);
+            }
             if (t.userFinW === null || t.userFinN === null) {
                 if (t.userFinW !== null && t.userFinN === null) setMultFullFocus('fn');
                 return;
             }
-            const expW = Math.floor(t.rawN / t.rawD), expN = t.rawN % t.rawD;
             const isOk = (t.userFinW === expW && t.userFinN === expN);
             return handleResult(isOk, `${t.userFinW} ${t.userFinN}/${t.rawD}`);
         }
