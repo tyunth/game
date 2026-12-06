@@ -33,7 +33,15 @@
             <div id="ui-streak" style="font-weight:bold; color:#d35400; font-size:1.1rem; margin-right: 15px;" title="Дней подряд">🔥 0</div>
             <button style="background:none; border:none; color:var(--primary); font-weight:bold; font-size:1.1rem; cursor:pointer;" onclick="showAchievements()">🏆</button>
         </div>
-
+		
+		<!-- НОВОГОДНЯЯ ГИРЛЯНДА -->
+        <div class="xmas-garland" aria-hidden="true">
+            <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+            <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+            <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+            <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+        </div>
+		
         <div class="map-container">
             <!-- АКТУАЛЬНЫЕ ТЕМЫ (3 УРОВНЯ) -->
             <div class="map-level">
@@ -110,7 +118,19 @@
                     </div>
                 </div>
             </details>
-
+			
+			<!-- ЁЛОЧКА, ПОДАРКИ И МАНДАРИНЫ -->
+            <div style="width:100%; display:flex; flex-direction:column; align-items:center; margin-top: 14px;">
+                <div class="xmas-corner">
+                    <span class="xmas-item" style="font-size:1.6rem;" onclick="tapXmasItem('gift')" title="Подарок">🎁</span>
+                    <span class="xmas-item" style="font-size:1.5rem;" onclick="tapXmasItem('mandarin')" title="Мандаринка">🍊</span>
+                    <span class="xmas-item" style="font-size:3.1rem; line-height:1;" onclick="tapXmasItem('tree')" title="Ёлочка">🎄</span>
+                    <span class="xmas-item" style="font-size:1.4rem;" onclick="tapXmasItem('mandarin')" title="Мандаринка">🍊</span>
+                    <span class="xmas-item" style="font-size:1.7rem;" onclick="tapXmasItem('gift')" title="Подарок">🎁</span>
+                </div>
+                <div id="xmas-toast" class="xmas-toast"></div>
+            </div>
+			
             <!-- КОМАНДНЫЙ ЗАЧЕТ -->
             <div class="team-panel" style="margin-top: 20px;">
                 <div class="team-title">🏆 Командный зачёт <span class="team-sub" id="team-week"></span></div>

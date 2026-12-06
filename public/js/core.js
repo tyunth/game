@@ -489,3 +489,49 @@ function endSession(medal) {
         }
     }).catch(() => {});
 }
+
+// --- НОВОГОДНИЙ ДЕКОР ---
+function initSnowfall() {
+    const layer = document.getElementById('snow-layer');
+    if (!layer || layer.children.length > 0) return;
+    const flakes = ['❄', '❅', '❆', '•'];
+    for (let i = 0; i < 18; i++) {
+        const el = document.createElement('span');
+        el.className = 'snowflake';
+        el.innerText = flakes[i % flakes.length];
+        el.style.left = `${Math.random() * 100}%`;
+        el.style.fontSize = `${10 + Math.random() * 12}px`;
+        el.style.animationDuration = `${7 + Math.random() * 8}s`;
+        el.style.animationDelay = `${-Math.random() * 10}s`;
+        layer.appendChild(el);
+    }
+}
+
+let xmasToastTimer = null;
+function tapXmasItem(type) {
+    const msgs = {
+        tree: [
+            '🎄 С наступающим! Пусть все дроби сокращаются с первого раза!',
+            '✨ Загадай желание: +100 к устному счёту и ни одной ошибки в знаменателе!'
+        ],
+        mandarin: [
+            '🍊 Запахло Новым годом и каникулами!',
+            '🍊 Витамин C для быстрого поиска общего знаменателя!'
+        ],
+        gift: [
+            '🎁 Лучший подарoк учителю — три золотые медали подряд!',
+            '🎁 Внутри коробки спрятана пятёрка за четверть!'
+        ]
+    };
+    const pool = msgs[type] || msgs.tree;
+    const text = pool[Math.floor(Math.random() * pool.length)];
+    const toast = document.getElementById('xmas-toast');
+    if (!toast) return;
+    toast.innerText = text;
+    toast.style.display = 'block';
+    clearTimeout(xmasToastTimer);
+    xmasToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 3500);
+}
+
+// Запускаем снежинки при загрузке страницы
+window.addEventListener('DOMContentLoaded', initSnowfall);
