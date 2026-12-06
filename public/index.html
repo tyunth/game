@@ -244,33 +244,67 @@
         </div>
     </div>
 	
-	<!-- МОДАЛКА: ДЕКАДА ОБЩЕСТВЕННЫХ НАУК (ХЕТТСКОЕ ЦАРСТВО) -->
+<!-- МОДАЛКА: ДЕКАДА ОБЩЕСТВЕННЫХ НАУК (ХЕТТСКОЕ ЦАРСТВО) -->
     <div id="hittite-modal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 720px; width: 95%; padding: 18px;">
+        <div class="modal-content" style="max-width: 780px; width: 96%; padding: 16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <h3 style="margin:0; font-size:1.1rem;">🏛 Декада общественных наук</h3>
+                <h3 id="hittite-title" style="margin:0; font-size:1.1rem;">🏛 Декада общественных наук</h3>
                 <button class="btn-exit" onclick="closeHittiteModal()">✖</button>
             </div>
-            <p id="hittite-desc" style="font-size:0.9rem; color:var(--text); margin: 0 0 10px;">
+            <p id="hittite-desc" style="font-size:0.9rem; color:var(--text); margin: 0 0 8px;">
                 Нажми на карту там, где, по твоему мнению, находилось <b>Хеттское царство</b>:
             </p>
 
-            <!-- КОНТЕЙНЕР КАРТЫ + ТЕПЛОВОЙ СЛОЙ -->
-            <div id="hittite-map-wrap" style="position:relative; width:100%; border-radius:12px; overflow:hidden; border:2px solid #cbd5e1; cursor:crosshair; touch-action:manipulation; background:#a3d1ff;">
-                <img id="hittite-img" src="/img/hittite_map.png" alt="Карта" style="display:block; width:100%; height:auto; user-select:none; -webkit-user-drag:none;">
-                <canvas id="hittite-heat-canvas" style="position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;"></canvas>
-                <div id="hittite-user-pin" style="display:none; position:absolute; transform:translate(-50%, -100%); font-size:1.8rem; pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.4));">📍</div>
-                <div id="hittite-true-pin" style="display:none; position:absolute; transform:translate(-50%, -50%); pointer-events:none; text-align:center;">
-                    <div style="width:36px; height:36px; border-radius:50%; background:rgba(46,204,113,0.35); border:3px solid #27ae60; margin:0 auto;"></div>
-                    <div style="background:#27ae60; color:white; font-size:0.72rem; font-weight:bold; padding:2px 6px; border-radius:6px; white-space:nowrap; margin-top:2px;">Хеттское царство</div>
+            <!-- ПАНЕЛЬ ЗУМА И ФИЛЬТРА (ДЛЯ АДМИНА) -->
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:6px;">
+                    <button type="button" onclick="zoomHittite(-0.5)" style="width:34px; height:32px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:bold; font-size:1.1rem; cursor:pointer;">−</button>
+                    <button type="button" id="hittite-zoom-label" onclick="resetHittiteZoom()" style="min-width:58px; height:32px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; font-size:0.85rem; font-weight:bold; cursor:pointer;" title="Сбросить масштаб">100%</button>
+                    <button type="button" onclick="zoomHittite(0.5)" style="width:34px; height:32px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:bold; font-size:1.1rem; cursor:pointer;">+</button>
+                    <span style="font-size:0.78rem; color:var(--muted); margin-left:4px;">Колёсико / два пальца — зум</span>
+                </div>
+
+                <div id="hittite-admin-controls" style="display:none; align-items:center; gap:8px;">
+                    <select id="hittite-class-filter" onchange="renderHittiteAdminFiltered()" style="padding:5px 10px; border-radius:8px; border:1px solid #cbd5e1; font-size:0.85rem;">
+                        <option value="ALL">Все классы</option>
+                    </select>
+                    <span id="hittite-admin-count" style="font-size:0.85rem; font-weight:bold; color:var(--primary);"></span>
+                </div>
+            </div>
+
+            <!-- ОКНО ПРОСМОТРА КАРТЫ (VIEWPORT) -->
+            <div id="hittite-map-wrap" style="position:relative; width:100%; border-radius:12px; overflow:hidden; border:2px solid #cbd5e1; cursor:grab; touch-action:none; background:#a3d1ff; user-select:none;">
+                <!-- ТРАНСФОРМИРУЕМАЯ СЦЕНА (КАРТА + КАНВАС + ПИНЫ) -->
+                <div id="hittite-stage" style="position:relative; width:100%; transform-origin: 0 0; will-change: transform;">
+                    <img id="hittite-img" src="/img/hittite_map.png" alt="Карта" style="display:block; width:100%; height:auto; pointer-events:none; -webkit-user-drag:none;">
+                    <canvas id="hittite-heat-canvas" style="position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;"></canvas>
+                    <div id="hittite-user-pin" style="display:none; position:absolute; transform:translate(-50%, -100%); font-size:1.6rem; pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.45));">📍</div>
+                    <div id="hittite-true-pin" style="display:none; position:absolute; transform:translate(-50%, -50%); pointer-events:none; text-align:center;">
+                        <div style="width:28px; height:28px; border-radius:50%; background:rgba(46,204,113,0.35); border:2.5px solid #27ae60; margin:0 auto;"></div>
+                        <div style="background:#27ae60; color:white; font-size:0.65rem; font-weight:bold; padding:1px 5px; border-radius:5px; white-space:nowrap; margin-top:2px;">Хетты</div>
+                    </div>
                 </div>
             </div>
 
             <div id="hittite-result-box" style="display:none; margin-top:10px; padding:10px 12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:0.9rem; text-align:center;"></div>
 
+            <!-- ТАБЛИЦА РЕЗУЛЬТАТОВ ДЛЯ АДМИНА -->
+            <div id="hittite-admin-table-wrap" style="display:none; margin-top:10px; max-height:170px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:10px;">
+                <table style="width:100%; border-collapse:collapse; font-size:0.82rem; text-align:left;">
+                    <thead style="background:#f1f5f9; position:sticky; top:0;">
+                        <tr>
+                            <th style="padding:6px 10px;">Ученик</th>
+                            <th style="padding:6px 10px;">Класс</th>
+                            <th style="padding:6px 10px;">Отклонение</th>
+                        </tr>
+                    </thead>
+                    <tbody id="hittite-admin-tbody"></tbody>
+                </table>
+            </div>
+
             <div style="display:flex; gap:10px; justify-content:center; margin-top:12px;">
                 <button id="hittite-submit-btn" class="btn" style="display:none; max-width:240px; padding:12px 20px; font-size:1rem;" onclick="submitHittiteGuess()">Подтвердить выбор</button>
-                <button id="hittite-heat-toggle" class="btn" style="display:none; max-width:240px; padding:12px 20px; font-size:1rem; background:#8e44ad;" onclick="toggleHittiteHeatmap()">🔥 Тепловая карта</button>
+                <button id="hittite-heat-toggle" class="btn" style="display:none; max-width:240px; padding:12px 20px; font-size:1rem; background:#8e44ad;" onclick="toggleHittiteHeatmap()">🙈 Скрыть тепловую карту</button>
             </div>
         </div>
     </div>
