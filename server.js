@@ -82,6 +82,15 @@ db.serialize(() => {
         first_seen TEXT, last_seen TEXT, sessions INTEGER DEFAULT 0,
         PRIMARY KEY (student_id, device_hash)
     )`);
+	
+	// 1. Таблица для кликов по карте (добавь к инициализации БД)
+	db.run(`CREATE TABLE IF NOT EXISTS hittite_guesses (
+    student_id TEXT PRIMARY KEY,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    distance_km INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+	)`);
 
     // Колонка отпечатка в логах и сессиях (ALTER — только если колонки ещё нет)
     db.all("PRAGMA table_info(logs)", (e1, c1) => {
@@ -953,5 +962,61 @@ app.post('/api/claim-ping', (req, res) => {
     grantBonus(toId);
     res.json({ success: true, message: 'Вы с другом получили по +50 XP и новую награду за возвращение в игру!' });
 });
+
+// 2. Сохранить или получить ответ ученика (1 попытка на ученика)
+app.get('/api/hittite-status/:studentId', (req, res) => {
+    db.get('SELECT x, y, distance_km FROM hittite_guesses WHERE student_id = ?', [req.params.studentId], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ answered: !!row, guess: row || null });
+    });
+});
+
+app.post('/api/hittite-guess', (req, res) => {
+    const { studentId, x, y } = req.body;
+    if (!studentId || typeof x !== 'number' || typeof y !== 'number') {
+        return res.status(400).json({ error: 'Invalid data' });
+    }
+
+    // Координаты центра Хеттского царства (Хаттуса / Центральная Анатолия) на карте bac.png: x ≈ 53.5%, y ≈ 30.5%
+    // Масштаб карты: по ширине ~5800 км, по высоте ~3400 км
+    const targetX = 53.5;
+    const targetY = 30.5;
+    const dxKm = (x - targetX) * 58;
+    const dyKm = (y - targetY) * 34;
+    const distanceKm = Math.round(Math.sqrt(dxKm * dxKm + dyKm * dyKm));
+
+    db.run(
+        `INSERT OR IGNORE INTO hittite_guesses (student_id, x, y, distance_km) VALUES (?, ?, ?, ?)`,
+        [studentId, x, y, distanceKm],
+        function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            const isNew = this.changes > 0;
+            if (isNew) {
+                // Начисляем +30 XP за участие в декаде общественных наук
+                db.run(`UPDATE students SET xp = COALESCE(xp, 0) + 30 WHERE id = ?`, [studentId]);
+            }
+            res.json({ success: true, isNew, distanceKm, target: { x: targetX, y: targetY } });
+        }
+    );
+});
+
+// 3. Все точки для тепловой карты (можно открыть и ученикам после ответа, и на проекторе)
+app.get('/api/hittite-heatmap', (req, res) => {
+    db.all(
+        `SELECT g.x, g.y, g.distance_km, s.name, s.class_name
+         FROM hittite_guesses g
+         LEFT JOIN students s ON s.id = g.student_id`,
+        [],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({
+                target: { x: 53.5, y: 30.5 },
+                count: rows.length,
+                points: rows
+            });
+        }
+    );
+});
+
 
 app.listen(PORT, () => console.log('Сервер: http://localhost:' + PORT));
