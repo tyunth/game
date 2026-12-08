@@ -3,10 +3,33 @@ const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
+const ADMIN_USER = process.env.ADMIN_USER || 'teacher';
+const ADMIN_PASS = process.env.ADMIN_PASS || 'math123';
+
+const adminAuth = (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Basic ')) {
+        return res.status(401).setHeader('WWW-Authenticate', 'Basic').send('');
+    }
+    try {
+        const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+        const sep = decoded.indexOf(':');
+        const user = sep >= 0 ? decoded.slice(0, sep) : '';
+        const pass = sep >= 0 ? decoded.slice(sep + 1) : '';
+        if (user === ADMIN_USER && pass === ADMIN_PASS) return next();
+    } catch (e) {}
+    return res.status(401).setHeader('WWW-Authenticate', 'Basic').send('');
+};
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Админка: защищаем статический файл авторизацией до express.static
+app.get(['/admin', '/admin.html'], adminAuth, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'admin.html'));
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 const db = new sqlite3.Database('./database.sqlite');
@@ -54,13 +77,9 @@ db.serialize(() => {
         is_test INTEGER DEFAULT 0
     )`);
 	
-    // Флаг «тестовый» у ученика. ALTER выполняем, только если колонки ещё нет.
+    // Флаг «тестовый» и XP у ученика. ALTER выполняем, только если колонки ещё нет.
     db.all("PRAGMA table_info(students)", (e, cols) => {
-        if (!cols.some(c => c.name === 'is_test')) {
-            db.run("ALTER TABLE students ADD COLUMN is_test INTEGER DEFAULT 0");
-        }
-    });
-	db.all("PRAGMA table_info(students)", (e, cols) => {
+        if (!cols) return;
         if (!cols.some(c => c.name === 'is_test')) db.run("ALTER TABLE students ADD COLUMN is_test INTEGER DEFAULT 0");
         if (!cols.some(c => c.name === 'xp')) db.run("ALTER TABLE students ADD COLUMN xp INTEGER DEFAULT 0");
     });
@@ -107,12 +126,12 @@ db.serialize(() => {
 
     // Колонка отпечатка в логах и сессиях (ALTER — только если колонки ещё нет)
     db.all("PRAGMA table_info(logs)", (e1, c1) => {
-        if (!c1.some(c => c.name === 'device_hash')) {
+        if (c1 && !c1.some(c => c.name === 'device_hash')) {
             db.run("ALTER TABLE logs ADD COLUMN device_hash TEXT");
         }
     });
     db.all("PRAGMA table_info(sessions)", (e2, c2) => {
-        if (!c2.some(c => c.name === 'device_hash')) {
+        if (c2 && !c2.some(c => c.name === 'device_hash')) {
             db.run("ALTER TABLE sessions ADD COLUMN device_hash TEXT");
         }
     });
@@ -410,9 +429,14 @@ app.post('/api/save-result', (req, res) => {
 // Роут для приема логов
 app.post('/api/log', (req, res) => {
     const { studentId, action, details, deviceHash } = req.body;
-    if (!studentId) return res.status(400).send('No student');
+    if (!studentId || !action) return res.status(400).send('Invalid log payload');
+    const detailsJson = JSON.stringify(details ?? {});
     db.run("INSERT INTO logs (student_id, action, details, device_hash) VALUES (?, ?, ?, ?)",
-        [studentId, action, JSON.stringify(details), deviceHash || null], (err) => {
+        [studentId, String(action), detailsJson, deviceHash || null], (err) => {
+        if (err) {
+            console.error('Ошибка записи лога:', err);
+            return res.status(500).json({ error: err.message });
+        }
         res.sendStatus(200);
     });
 });
@@ -479,13 +503,13 @@ app.post('/api/device/leave', (req, res) => {
         [new Date().toISOString(), studentId, deviceHash], () => res.sendStatus(200));
 });
 
-// Сигналы по устройствам за сегодня (тестовые исключены)
+// Сигналы по устройствам за сегодня по времени Asia/Almaty (тестовые исключены)
 function getDeviceSignals(today, cb) {
     const exclude = " AND s.is_test = 0 AND s.class_name NOT IN (SELECT name FROM classes WHERE is_test = 1)";
     const sqlPairs = `
         SELECT l.device_hash AS hash, l.student_id AS sid, s.name AS name, s.class_name AS cls
         FROM logs l JOIN students s ON s.id = l.student_id
-        WHERE l.device_hash IS NOT NULL AND date(l.created_at) = ?${exclude}`;
+        WHERE l.device_hash IS NOT NULL AND date(l.created_at, '+5 hours') = ?${exclude}`;
     const sqlOverlap = `
         SELECT a.device_hash AS hash
         FROM logs a
@@ -494,7 +518,7 @@ function getDeviceSignals(today, cb) {
                   AND b.created_at >= datetime(a.created_at, '-10 minutes')
         JOIN students sa ON sa.id = a.student_id
         WHERE a.device_hash IS NOT NULL AND a.action = 'answer_submit'
-          AND date(a.created_at) = ?
+          AND date(a.created_at, '+5 hours') = ?
           AND sa.is_test = 0 AND sa.class_name NOT IN (SELECT name FROM classes WHERE is_test = 1)
         GROUP BY a.device_hash`;
 
@@ -538,97 +562,115 @@ function describeDevice(d) {
 }
 
 
-// --- АДМИНКА ---
-const adminAuth = (req, res, next) => {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).setHeader('WWW-Authenticate', 'Basic').send('');
-    const auth = Buffer.from(authHeader.split(' ')[1], 'base64').toString().split(':');
-    if (auth[0] === 'teacher' && auth[1] === 'math123') next();
-    else res.status(401).setHeader('WWW-Authenticate', 'Basic').send('');
-};
+// --- АДМИНКА (REST API) ---
 
-// Массовое добавление: payload = JSON [{ id, name, class_name, is_test }]
-app.post('/admin/add-student', adminAuth, (req, res) => {
-    let items = [];
-    try { items = JSON.parse(req.body.payload || '[]'); } catch (e) { items = []; }
-    items = items.filter(it => it && it.id && it.name);
-    if (!items.length) return res.redirect('/admin');
+function computeStreakFromDates(sortedDates) {
+    if (!sortedDates || !sortedDates.length) return { streak: 0, lastDate: null };
+    let streak = 1;
+    for (let i = sortedDates.length - 1; i > 0; i--) {
+        if (shiftDateStr(sortedDates[i], -1) === sortedDates[i - 1]) streak++;
+        else break;
+    }
+    return { streak, lastDate: sortedDates[sortedDates.length - 1] };
+}
 
-    runAsync(items.map(it => next => {
-        const cls = (it.class_name || '').trim();
-        db.run("INSERT OR IGNORE INTO students (id, name, class_name, is_test) VALUES (?, ?, ?, ?)",
-            [it.id.trim(), it.name.trim(), cls, it.is_test ? 1 : 0], () => {
-            if (cls) db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls], () => next());
-            else next();
-        });
-    }), () => res.redirect('/admin'));
-});
+function deleteSessionsByIds(rawIds, cb) {
+    const ids = [...new Set((rawIds || []).map(x => parseInt(x, 10)).filter(n => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return cb(null, { deleted: 0 });
 
-// Редактирование ученика
-app.get('/admin/edit/:id', adminAuth, (req, res) => {
-    db.get("SELECT id, name, class_name, is_test FROM students WHERE id = ?", [req.params.id], (err, s) => {
-        if (err || !s) return res.status(404).send('Ученик не найден');
-        db.all("SELECT name, is_test FROM classes ORDER BY name", [], (e2, classes) => {
-            const opts = classes.map(c =>
-                `<option value="${c.name}" ${c.name === s.class_name ? 'selected' : ''}>${c.name}${c.is_test ? ' (тест)' : ''}</option>`
-            ).join('');
-            res.send(`<meta charset="UTF-8">
-<style>body{font-family:sans-serif; padding:20px;} .box{background:#eee; padding:16px; border-radius:8px; max-width:420px;}
-input,select{padding:8px; font-size:1rem; margin:4px 0;} button{padding:10px 18px; font-size:1rem; cursor:pointer;}</style>
-<h2>Ученик: ${s.id}</h2>
-<form class="box" action="/admin/edit/${s.id}" method="POST">
-    <div><input type="text" name="name" value="${s.name}" required></div>
-    <div><select name="class_name">${opts}</select></div>
-    <div><label><input type="checkbox" name="is_test" value="1" ${s.is_test ? 'checked' : ''}> тестовый аккаунт</label></div>
-    <div style="margin-top:10px;"><button type="submit">Сохранить</button> <a href="/admin">← Назад</a></div>
-</form>`);
-        });
-    });
-});
+    const placeholders = ids.map(() => '?').join(',');
+    db.all(`SELECT id, student_id, topic_id, date, medal, device_hash FROM sessions WHERE id IN (${placeholders})`, ids, (err, rows) => {
+        if (err) return cb(err);
+        if (!rows || !rows.length) return cb(null, { deleted: 0 });
 
-app.post('/admin/edit/:id', adminAuth, (req, res) => {
-    const { name, class_name, is_test } = req.body;
-    const cls = (class_name || '').trim();
-    db.run("UPDATE students SET name = ?, class_name = ?, is_test = ? WHERE id = ?",
-        [name || req.params.id, cls, is_test ? 1 : 0, req.params.id], (e) => {
-        if (cls) db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls]);
-        res.redirect('/admin');
-    });
-});
+        const xpSubtractByStudent = {};
+        const deviceDec = {};
+        const affectedStudents = new Set();
+        const affectedTopics = new Map();
 
-// Удаление ученика вместе с его сессиями, прогрессом и логами
-app.post('/admin/delete/:id', adminAuth, (req, res) => {
-    const id = req.params.id;
-    db.run("DELETE FROM sessions WHERE student_id = ?", [id], () => {
-        db.run("DELETE FROM topic_progress WHERE student_id = ?", [id], () => {
-            db.run("DELETE FROM logs WHERE student_id = ?", [id], () => {
-                db.run("DELETE FROM students WHERE id = ?", [id], () => res.redirect('/admin'));
+        // Оцениваем XP каждой удаляемой сессии по порядку её id в пределах (student, topic, date)
+        runAsync(rows.map(r => next => {
+            affectedStudents.add(r.student_id);
+            affectedTopics.set(`${r.student_id}|${r.topic_id}`, { student_id: r.student_id, topic_id: r.topic_id });
+            if (r.device_hash) {
+                const dk = `${r.student_id}|${r.device_hash}`;
+                deviceDec[dk] = (deviceDec[dk] || 0) + 1;
+            }
+            if (r.medal !== 'gold') {
+                xpSubtractByStudent[r.student_id] = (xpSubtractByStudent[r.student_id] || 0) + 15;
+                return next();
+            }
+            db.get(
+                "SELECT COUNT(*) AS cnt FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold' AND id < ?",
+                [r.student_id, r.topic_id, r.date, r.id],
+                (e2, rowCnt) => {
+                    const prior = rowCnt ? rowCnt.cnt : 0;
+                    const xp = prior === 0 ? 100 : (prior === 1 ? 50 : 10);
+                    xpSubtractByStudent[r.student_id] = (xpSubtractByStudent[r.student_id] || 0) + xp;
+                    next();
+                }
+            );
+        }), () => {
+            db.run(`DELETE FROM sessions WHERE id IN (${placeholders})`, ids, function (delErr) {
+                if (delErr) return cb(delErr);
+                const deletedCount = this.changes || 0;
+
+                const recalcTasks = [];
+
+                Object.entries(deviceDec).forEach(([dk, cnt]) => {
+                    const [sid, dh] = dk.split('|');
+                    recalcTasks.push(next => {
+                        db.run("UPDATE student_devices SET sessions = MAX(0, sessions - ?) WHERE student_id = ? AND device_hash = ?",
+                            [cnt, sid, dh], () => next());
+                    });
+                });
+
+                affectedStudents.forEach(sid => {
+                    recalcTasks.push(next => {
+                        db.all("SELECT DISTINCT date FROM sessions WHERE student_id = ? ORDER BY date ASC", [sid], (e, dRows) => {
+                            const { streak, lastDate } = computeStreakFromDates((dRows || []).map(x => x.date));
+                            const subXp = xpSubtractByStudent[sid] || 0;
+                            db.run(
+                                "UPDATE students SET xp = MAX(0, COALESCE(xp, 0) - ?), streak = ?, last_played_date = ? WHERE id = ?",
+                                [subXp, streak, lastDate, sid],
+                                () => next()
+                            );
+                        });
+                    });
+                });
+
+                affectedTopics.forEach(({ student_id, topic_id }) => {
+                    recalcTasks.push(next => {
+                        db.all(
+                            "SELECT DISTINCT date FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY date ASC",
+                            [student_id, topic_id],
+                            (e, dRows) => {
+                                const dates = (dRows || []).map(x => x.date);
+                                if (!dates.length) {
+                                    db.run("DELETE FROM topic_progress WHERE student_id = ? AND topic_id = ?", [student_id, topic_id], () => next());
+                                } else {
+                                    const { streak, lastDate } = computeStreakFromDates(dates);
+                                    db.run(
+                                        "INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
+                                        [student_id, topic_id, streak, lastDate],
+                                        () => next()
+                                    );
+                                }
+                            }
+                        );
+                    });
+                });
+
+                runAsync(recalcTasks, () => cb(null, { deleted: deletedCount, affectedStudents: [...affectedStudents] }));
             });
         });
     });
-});
+}
 
-// Классы: переключить флаг «тестовый»
-app.post('/admin/class/toggle', adminAuth, (req, res) => {
-    const cls = (req.body.class_name || '').trim();
-    if (!cls) return res.redirect('/admin');
-    db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls], () => {
-        db.run("UPDATE classes SET is_test = ? WHERE name = ?", [req.body.is_test ? 1 : 0, cls], () => res.redirect('/admin'));
-    });
-});
-
-// Классы: добавить новый
-app.post('/admin/class/add', adminAuth, (req, res) => {
-    const cls = (req.body.class_name || '').trim();
-    if (cls) db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls]);
-    res.redirect('/admin');
-});
-
-app.get('/admin', adminAuth, (req, res) => {
-    const offset = parseInt(req.query.weekOffset) || 0;
+app.get('/api/admin/overview', adminAuth, (req, res) => {
+    const offset = parseInt(req.query.weekOffset, 10) || 0;
     const { monday, mondayStr, sundayStr, today } = getWeekInfo(offset);
 
-    // Собираем все 7 дней выбранной недели
     const weekDays = [];
     for (let i = 0; i < 7; i++) {
         const d = new Date(monday);
@@ -636,30 +678,28 @@ app.get('/admin', adminAuth, (req, res) => {
         weekDays.push(d.toISOString().split('T')[0]);
     }
 
-	const mainQuery = `
-        SELECT s.id, s.name, s.class_name, s.streak, s.last_played_date, s.is_test,
-            COUNT(sess.id) as total_games,
-            SUM(CASE WHEN sess.medal = 'gold' THEN 1 ELSE 0 END) as total_gold
+    const mainQuery = `
+        SELECT s.id, s.name, s.class_name, s.streak, s.last_played_date, s.is_test, COALESCE(s.xp, 0) AS xp,
+            COUNT(sess.id) AS total_games,
+            SUM(CASE WHEN sess.medal = 'gold' THEN 1 ELSE 0 END) AS total_gold
         FROM students s
         LEFT JOIN sessions sess ON s.id = sess.student_id AND sess.date >= '2026-11-01'
         GROUP BY s.id ORDER BY s.class_name, s.name
     `;
 
     db.all(mainQuery, [], (err, rows) => {
-        if (err) return res.status(500).send('Ошибка БД');
+        if (err) return res.status(500).json({ error: 'Ошибка БД' });
 
         let weekRows = [];
         let classRows = [];
         let deviceMap = { byDevice: {}, byStudent: {}, overlaps: [] };
-        
+
         runAsync([
-            // Выбираем сессии за выбранную неделю ПЛЮС за сегодня (чтобы колонка "Статус сегодня" работала всегда)
             next => db.all("SELECT student_id, date, topic_id, medal FROM sessions WHERE (date >= ? AND date <= ?) OR date = ?",
                 [mondayStr, sundayStr, today], (e, r) => { weekRows = r || []; next(); }),
             next => db.all("SELECT name, is_test FROM classes ORDER BY name", [], (e, r) => { classRows = r || []; next(); }),
             next => getDeviceSignals(today, m => { deviceMap = m; next(); })
         ], () => {
-
             const weekStats = {};
             weekRows.forEach(r => {
                 const studentStats = weekStats[r.student_id] || (weekStats[r.student_id] = {});
@@ -671,295 +711,232 @@ app.get('/admin', adminAuth, (req, res) => {
 
             const testClasses = new Set(classRows.filter(c => c.is_test).map(c => c.name));
             const isTestStudent = r => !!r.is_test || testClasses.has(r.class_name);
-            const classes = [...new Set(rows.map(r => r.class_name).filter(Boolean))].sort();
-            
+
             const rated = rows.filter(r => !isTestStudent(r));
             const playedToday = rated.filter(r => weekStats[r.id] && weekStats[r.id][today]).length;
-            const totalStudents = rated.length;
-            const classOptions = classRows.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
 
-            
-			const topicNames = TOPIC_NAMES;			const style = `<style>
-                body{font-family:sans-serif; padding:20px; color:#333; background:#f9fbfc;}
-                h2{margin-top:0;}
-                .dashboard{background:#eaf3ff; border:1px solid #cfe1ff; border-radius:10px; padding:14px 18px; margin-bottom:16px; font-size:1.1rem;}
-                .dashboard b{color:#2f6fed;}
-                .form-box{background:#fff; padding:15px; margin-bottom:16px; border-radius:8px; border:1px solid #e2e8f0; box-shadow: 0 2px 4px rgba(0,0,0,0.02);}
-                .controls{margin-bottom:12px; display:flex; gap:15px; align-items:center;}
-                input[type="text"], select{padding:8px 12px; font-size:1rem; border-radius:8px; border:1px solid #ccc; outline:none;}
-                table{border-collapse:collapse; width:100%; font-size:0.95rem; background:#fff;}
-                th,td{border:1px solid #e2e8f0; padding:8px; text-align:center;}
-                th{background:#f4f7f9; position:sticky; top:0; z-index:10; cursor:pointer;}
-                th:hover{background:#e2e8f0;}
-                .status{font-size:1.2rem;}
-                details summary{cursor:pointer; color:#2f6fed; font-weight:bold; outline:none;}
-                details summary::-webkit-details-marker {display:none;}
-                .day-details {text-align:left; font-size:0.85rem; margin-top:6px; background:#f8fafc; padding:6px; border-radius:6px; border:1px solid #e2e8f0;}
-            </style>`;
-
-            let html = `<meta charset="UTF-8">${style}
-                <h2>Панель учителя</h2>
-                
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
-                    <div><a href="/admin/devices" style="text-decoration:none; background:#eee; padding:8px 12px; border-radius:8px; color:#333;">📱 Устройства и подозрения</a></div>
-                    <div style="display:flex; gap:10px; align-items:center; background:#fff; padding:6px 12px; border-radius:8px; border:1px solid #e2e8f0;">
-                        <a href="/admin?weekOffset=${offset - 1}" style="text-decoration:none; font-size:1.2rem;">⬅️</a>
-                        <b style="font-size:1rem;">Неделя с ${mondayStr.slice(8, 10)}.${mondayStr.slice(5, 7)}</b>
-                        ${offset < 0 ? `<a href="/admin?weekOffset=${offset + 1}" style="text-decoration:none; font-size:1.2rem;">➡️</a>` : `<span style="opacity:0.3; font-size:1.2rem;">➡️</span>`}
-                    </div>
-                </div>
-
-                <div class="dashboard">Сегодня сыграло: <b>${playedToday}</b> из <b>${totalStudents}</b> учеников (не считая тестовых)</div>
-                
-                <div class="form-box">
-                    <div style="font-weight:bold; margin-bottom:8px;">Добавить учеников</div>
-                    <form action="/admin/add-student" method="POST" id="addForm">
-                        <div id="addRows"></div>
-                        <input type="hidden" name="payload" id="addPayload">
-                        <div style="display:flex; gap:10px; margin-top:8px; flex-wrap:wrap;">
-                            <button type="button" onclick="addRow()" style="padding:6px 12px;">+ Добавить ещё</button>
-                            <button type="submit" style="padding:6px 12px; background:#2f6fed; color:white; border:none; border-radius:4px;">Сохранить всё</button>
-                        </div>
-                    </form>
-                </div>
-                
-                <div class="controls">
-                    <select id="classFilter" onchange="filterTable()">
-                        <option value="">Все классы</option>
-                        ${classes.map(c => `<option value="${c}">${c}</option>`).join('')}
-                    </select>
-                    <input type="text" id="searchInput" placeholder="Поиск по имени..." onkeyup="filterTable()" style="flex:1; max-width:300px;">
-                </div>
-                
-                <table id="studentsTable" data-dir="desc">
-                    <thead><tr>
-                        <th>Статус сегодня</th>
-                        <th onclick="sortTable(1, false)">Класс ↕</th>
-                        <th onclick="sortTable(2, false)" style="text-align:left;">Ученик ↕</th>
-                        <th onclick="sortTable(3, true)">Прогресс за неделю ↕</th>
-                        <th onclick="sortTable(4, true)" title="Дней подряд">Стрик ↕</th>
-                        <th onclick="sortTable(5, true)" title="Золото с 1 ноября">Золото (Всё) ↕</th>
-                        <th onclick="sortTable(6, true)">Сыграно игр ↕</th>
-                        <th>Устройство</th>
-                        <th>Управление</th>
-                    </tr></thead>
-                    <tbody>`;
-            
-            rows.forEach(r => {
+            const students = rows.map(r => {
                 const byDay = weekStats[r.id] || {};
-                
-                // Статус за сегодня всегда считается по реальному today
                 const todayMedals = Object.values(byDay[today] || {});
-                const status = todayMedals.includes('gold') ? '✅' : (todayMedals.includes('silver') ? '☑️' : '❌');
+                const todayStatus = todayMedals.includes('gold') ? 'gold' : (todayMedals.includes('silver') ? 'silver' : 'none');
 
-				let weekHtml = '';
-                let uniqueGoldsWeek = 0;
-                let activeDays = 0;
-                let fullActualDays = 0;
-
+                const weekDaysData = {};
                 weekDays.forEach(dateStr => {
-                    const dayData = byDay[dateStr];
-                    if (dayData && Object.keys(dayData).length > 0) {
-                        activeDays++;
-                        const isFullActual = ACTIVE_TOPICS.every(tid => dayData[tid] === 'gold');
-                        if (isFullActual) fullActualDays++;
-
-                        let dayItems = [];
-                        for (const [topic, medal] of Object.entries(dayData)) {
-                            if (medal === 'gold') uniqueGoldsWeek++;
-                            dayItems.push(`${medal === 'gold' ? '🥇' : '🥈'} ${topicNames[topic] || topic}`);
-                        }
-                        const fmtDate = dateStr.slice(8, 10) + '.' + dateStr.slice(5, 7);
-                        weekHtml += `<div style="margin-bottom:4px;"><b>${fmtDate}${isFullActual ? ' ✅' : ''}:</b> ${dayItems.join(', ')}</div>`;
+                    if (byDay[dateStr] && Object.keys(byDay[dateStr]).length > 0) {
+                        weekDaysData[dateStr] = byDay[dateStr];
                     }
                 });
 
-                const gradeBadge = fullActualDays >= 3
-                    ? '<span style="color:#16a34a; background:#dcfce7; padding:2px 6px; border-radius:4px; font-size:0.85rem; margin-left:6px;">Оценка: 10</span>'
-                    : (fullActualDays > 0 ? `<span style="color:#2563eb; background:#dbeafe; padding:2px 6px; border-radius:4px; font-size:0.8rem; margin-left:6px;">Зачёт: ${fullActualDays}/3</span>` : '');
-
-                const weekCell = weekHtml
-                    ? `<details>
-                         <summary>Полных дн.: <b>${fullActualDays}/3</b> | Всего: ${activeDays} дн. (${uniqueGoldsWeek} 🥇) ${gradeBadge}</summary>
-                         <div class="day-details">${weekHtml}</div>
-                       </details>`
-                    : `<span style="color:#aaa; font-size:0.85rem;">Нет активности</span>`;
-					
-                const test = isTestStudent(r);
-                const devHash = deviceMap.byStudent[r.id];
+                const devHash = deviceMap.byStudent[r.id] || null;
                 const devInfo = devHash ? deviceMap.byDevice[devHash] : null;
-                const suspicious = !!devInfo && (devInfo.count >= DEVICE_ALERT_THRESHOLD || devInfo.overlap);
-                const devCell = devHash
-                    ? `<code>${devHash.slice(0, 8)}</code>${suspicious ? ' <b title="Несколько учеников с одного устройства">⚠️</b>' : ''}`
-                    : '—';
+                const deviceSuspicious = !!devInfo && (devInfo.count >= DEVICE_ALERT_THRESHOLD || devInfo.overlap);
 
-                html += `<tr data-class="${r.class_name || ''}" style="${test ? 'opacity:.55;' : ''}">
-                    <td class="status">${status}</td>
-                    <td>${r.class_name || '-'}${test ? ' 🧪' : ''}</td>
-                    <td style="text-align:left;">${r.name}</td>
-                    <td data-sort="${uniqueGoldsWeek * 100 + activeDays}">${weekCell}</td>
-                    <td>${r.streak}</td>
-                    <td>${r.total_gold}</td>
-                    <td>${r.total_games}</td>
-                    <td>${devCell}</td>
-                    <td style="white-space:nowrap; font-size:0.85rem;">
-                        <a href="/admin/logs/${r.id}">Логи</a> <br>
-                        <a href="/admin/edit/${r.id}">Изменить</a> <br>
-                        <form action="/admin/delete/${r.id}" method="POST" style="margin-top:4px;" onsubmit="return confirm('Удалить ученика ${r.name}?');">
-                            <button type="submit" style="padding:2px 8px; cursor:pointer; color:red; border:1px solid red; background:none; border-radius:4px;">Удалить</button>
-                        </form>
-                    </td>
-                </tr>`;
+                return {
+                    id: r.id,
+                    name: r.name,
+                    class_name: r.class_name || '',
+                    streak: r.streak || 0,
+                    last_played_date: r.last_played_date || null,
+                    is_test: !!r.is_test,
+                    effective_test: isTestStudent(r),
+                    xp: r.xp || 0,
+                    total_games: r.total_games || 0,
+                    total_gold: r.total_gold || 0,
+                    device_hash: devHash,
+                    device_suspicious: deviceSuspicious,
+                    today_status: todayStatus,
+                    week_days: weekDaysData
+                };
             });
 
-            html += `</tbody></table>
-                <script>
-                    var CLASS_OPTIONS = '${classOptions}';
-
-                    function addRow() {
-                        var div = document.getElementById('addRows');
-                        var row = document.createElement('div');
-                        row.style.cssText = 'display:flex; gap:8px; margin-bottom:6px; flex-wrap:wrap;';
-                        row.innerHTML = '<input type="text" placeholder="Логин (a1)">'
-                            + ' <input type="text" placeholder="Фамилия Имя">'
-                            + ' <select>' + CLASS_OPTIONS + '</select>'
-                            + ' <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox"> тест</label>';
-                        div.appendChild(row);
-                    }
-
-                    function collectRows() {
-                        var items = [];
-                        document.querySelectorAll('#addRows > div').forEach(function (row) {
-                            var i = row.querySelectorAll('input[type=text]');
-                            var sel = row.querySelector('select');
-                            var chk = row.querySelector('input[type=checkbox]');
-                            items.push({ id: i[0].value.trim(), name: i[1].value.trim(), class_name: sel ? sel.value : '', is_test: chk ? chk.checked : false });
-                        });
-                        items = items.filter(function (x) { return x.id && x.name; });
-                        document.getElementById('addPayload').value = JSON.stringify(items);
-                        if (!items.length) alert('Заполните логин и имя хотя бы для одного ученика');
-                    }
-
-                    // Поиск и фильтрация
-                    function filterTable() {
-                        var cls = document.getElementById('classFilter').value.toLowerCase();
-                        var search = document.getElementById('searchInput').value.toLowerCase();
-                        
-                        document.querySelectorAll('#studentsTable tbody tr').forEach(function (tr) {
-                            var rowCls = tr.getAttribute('data-class').toLowerCase();
-                            var rowName = tr.cells[2].innerText.toLowerCase();
-                            
-                            var matchCls = !cls || rowCls === cls;
-                            var matchSearch = !search || rowName.includes(search);
-                            
-                            tr.style.display = (matchCls && matchSearch) ? '' : 'none';
-                        });
-                    }
-
-                    // Сортировка таблицы
-                    function sortTable(n, isNumber) {
-                        var table = document.getElementById("studentsTable");
-                        var tbody = table.tBodies[0];
-                        var rows = Array.from(tbody.rows);
-                        var dir = table.getAttribute("data-dir") === "asc" ? -1 : 1;
-                        table.setAttribute("data-dir", dir === 1 ? "asc" : "desc");
-
-                        rows.sort(function(a, b) {
-							var x = a.cells[n].getAttribute('data-sort') || a.cells[n].innerText.trim();
-							var y = b.cells[n].getAttribute('data-sort') || b.cells[n].innerText.trim();
-                    
-							if (isNumber) {
-								x = parseFloat(x) || 0;
-								y = parseFloat(y) || 0;
-								return (x - y) * dir;
-							}
-							return x.localeCompare(y) * dir;
-                        });
-                        
-                        rows.forEach(r => tbody.appendChild(r));
-                    }
-
-                    addRow();
-                    document.getElementById('addForm').addEventListener('submit', collectRows);
-                </script>`;
-
-            res.send(html);
+            res.json({
+                weekOffset: offset,
+                mondayStr,
+                sundayStr,
+                today,
+                weekDays,
+                playedToday,
+                totalStudents: rated.length,
+                classes: classRows.map(c => ({ name: c.name, is_test: !!c.is_test })),
+                topicNames: TOPIC_NAMES,
+                activeTopics: ACTIVE_TOPICS,
+                students
+            });
         });
     });
 });
-// Страница устройств: кто с одного телефона занимался
-app.get('/admin/devices', adminAuth, (req, res) => {
+
+app.post('/api/admin/students/bulk', adminAuth, (req, res) => {
+    const items = (Array.isArray(req.body.items) ? req.body.items : []).filter(it => it && it.id && it.name);
+    if (!items.length) return res.status(400).json({ error: 'Нет корректных строк' });
+
+    runAsync(items.map(it => next => {
+        const cls = (it.class_name || '').trim();
+        db.run("INSERT OR IGNORE INTO students (id, name, class_name, is_test) VALUES (?, ?, ?, ?)",
+            [String(it.id).trim(), String(it.name).trim(), cls, it.is_test ? 1 : 0], () => {
+            if (cls) db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls], () => next());
+            else next();
+        });
+    }), () => res.json({ success: true, count: items.length }));
+});
+
+app.put('/api/admin/students/:id', adminAuth, (req, res) => {
+    const id = req.params.id;
+    const { name, class_name, is_test } = req.body;
+    const cls = (class_name || '').trim();
+    db.run("UPDATE students SET name = ?, class_name = ?, is_test = ? WHERE id = ?",
+        [String(name || id).trim(), cls, is_test ? 1 : 0, id], function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        if (this.changes === 0) return res.status(404).json({ error: 'Ученик не найден' });
+        if (cls) db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls]);
+        res.json({ success: true });
+    });
+});
+
+app.delete('/api/admin/students/:id', adminAuth, (req, res) => {
+    const id = req.params.id;
+    runAsync([
+        next => db.run("DELETE FROM sessions WHERE student_id = ?", [id], () => next()),
+        next => db.run("DELETE FROM topic_progress WHERE student_id = ?", [id], () => next()),
+        next => db.run("DELETE FROM logs WHERE student_id = ?", [id], () => next()),
+        next => db.run("DELETE FROM student_devices WHERE student_id = ?", [id], () => next()),
+        next => db.run("DELETE FROM hittite_guesses WHERE student_id = ?", [id], () => next())
+    ], () => {
+        db.run("DELETE FROM students WHERE id = ?", [id], (err) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ success: true });
+        });
+    });
+});
+
+app.post('/api/admin/classes', adminAuth, (req, res) => {
+    const cls = (req.body.class_name || '').trim();
+    if (!cls) return res.status(400).json({ error: 'Укажите название класса' });
+    db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls], (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true });
+    });
+});
+
+app.patch('/api/admin/classes/:name', adminAuth, (req, res) => {
+    const cls = (req.params.name || '').trim();
+    if (!cls) return res.status(400).json({ error: 'Некорректное имя класса' });
+    db.run("INSERT OR IGNORE INTO classes (name) VALUES (?)", [cls], () => {
+        db.run("UPDATE classes SET is_test = ? WHERE name = ?", [req.body.is_test ? 1 : 0, cls], (err) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ success: true });
+        });
+    });
+});
+
+app.get('/api/admin/students/:id/sessions', adminAuth, (req, res) => {
+    db.all(
+        `SELECT id, student_id, topic_id, date, medal, score, hints_used, device_hash
+         FROM sessions WHERE student_id = ? ORDER BY date DESC, id DESC LIMIT 150`,
+        [req.params.id],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ sessions: rows || [] });
+        }
+    );
+});
+
+app.get('/api/admin/sessions', adminAuth, (req, res) => {
+    const where = [];
+    const params = [];
+    if (req.query.date) { where.push("sess.date = ?"); params.push(req.query.date); }
+    if (req.query.deviceHash) { where.push("sess.device_hash = ?"); params.push(req.query.deviceHash); }
+    if (req.query.studentId) { where.push("sess.student_id = ?"); params.push(req.query.studentId); }
+    if (req.query.className) { where.push("s.class_name = ?"); params.push(req.query.className); }
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 200));
+
+    const sql = `
+        SELECT sess.id, sess.student_id, s.name AS student_name, s.class_name,
+               sess.topic_id, sess.date, sess.medal, sess.score, sess.hints_used, sess.device_hash
+        FROM sessions sess
+        LEFT JOIN students s ON s.id = sess.student_id
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY sess.date DESC, sess.id DESC
+        LIMIT ?
+    `;
+    db.all(sql, [...params, limit], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ sessions: rows || [] });
+    });
+});
+
+app.delete('/api/admin/sessions/:id', adminAuth, (req, res) => {
+    deleteSessionsByIds([req.params.id], (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!result.deleted) return res.status(404).json({ error: 'Прохождение не найдено' });
+        res.json({ success: true, ...result });
+    });
+});
+
+app.post('/api/admin/sessions/bulk-delete', adminAuth, (req, res) => {
+    deleteSessionsByIds(req.body.ids, (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true, ...result });
+    });
+});
+
+app.get('/api/admin/students/:id/logs', adminAuth, (req, res) => {
+    db.all("SELECT id, student_id, action, details, created_at, device_hash FROM logs WHERE student_id = ? ORDER BY id DESC LIMIT 100",
+        [req.params.id], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const logs = (rows || []).map(r => {
+            let details = {};
+            try { details = JSON.parse(r.details || '{}'); } catch (e) {}
+            const isSuspicious = (r.action === 'answer_submit' && details.correct && details.timeSec < 3);
+            return {
+                id: r.id,
+                action: r.action,
+                details,
+                created_at: r.created_at,
+                device_hash: r.device_hash || null,
+                suspicious: isSuspicious
+            };
+        });
+        res.json({ logs });
+    });
+});
+
+app.get('/api/admin/devices', adminAuth, (req, res) => {
     const today = getTodayDate();
     getDeviceSignals(today, sig => {
         const hashes = Object.keys(sig.byDevice);
-        if (!hashes.length) {
-            return res.send('<meta charset="UTF-8"><p style="font-family:sans-serif; padding:20px;">Данных об устройствах пока нет. <a href="/admin">← Назад</a></p>');
-        }
+        if (!hashes.length) return res.json({ threshold: DEVICE_ALERT_THRESHOLD, devices: [] });
+
         db.all("SELECT * FROM devices", [], (e, devs) => {
             const info = {};
-            devs.forEach(d => { info[d.hash] = d; });
-            const list = hashes.map(h => ({ h, s: sig.byDevice[h], d: info[h] })).sort((a, b) => b.s.count - a.s.count);
+            (devs || []).forEach(d => { info[d.hash] = d; });
+            const devices = hashes.map(h => {
+                const s = sig.byDevice[h];
+                const d = info[h] || {};
+                return {
+                    hash: h,
+                    description: describeDevice(d),
+                    count: s.count,
+                    overlap: !!s.overlap,
+                    warn: s.count >= DEVICE_ALERT_THRESHOLD || !!s.overlap,
+                    names: s.names || [],
+                    screen: d.screen || '—',
+                    last_seen: d.last_seen || ''
+                };
+            }).sort((a, b) => b.count - a.count);
 
-            const style = '<style>body{font-family:sans-serif; padding:20px; color:#333;} table{border-collapse:collapse; width:100%; font-size:0.95rem;} th,td{border:1px solid #ddd; padding:6px 8px; text-align:left;} th{background:#f4f7f9;} .warn{background:#fff4e5;} code{background:#f0f0f0; padding:1px 4px;} button{padding:8px 14px;}</style>';
-
-            let html = `<meta charset="UTF-8">${style}
-                <h2>Устройства (сегодня)</h2>
-                <p>Порог подозрения: <b>${DEVICE_ALERT_THRESHOLD}</b> разных ученика с одного устройства за день. Тестовые ученики и тестовые классы не учитываются.</p>
-                <form action="/admin/devices/purge" method="POST" onsubmit="return confirm('Удалить всю статистику устройств и отпечатки из логов?');">
-                    <button type="submit">Очистить статистику устройств</button>
-                </form>
-                <table><tr><th>Отпечаток</th><th>Устройство</th><th>Сегодня заходили</th><th>Кто</th><th>Экран</th><th>Последняя активность</th></tr>`;
-
-            list.forEach(x => {
-                const d = x.d || {};
-                const warn = x.s.count >= DEVICE_ALERT_THRESHOLD || x.s.overlap;
-                const who = (x.s.names || []).map(n => `${n.name} (${n.cls || '-'})`).join(', ');
-                html += `<tr class="${warn ? 'warn' : ''}">
-                    <td><code>${x.h.slice(0, 8)}</code>${warn ? ' ⚠️' : ''}</td>
-                    <td>${describeDevice(d)}</td>
-                    <td>${x.s.count}${x.s.overlap ? ' · пересечение по времени' : ''}</td>
-                    <td>${who}</td>
-                    <td>${d.screen || '—'}</td>
-                    <td>${(d.last_seen || '').slice(0, 16).replace('T', ' ')}</td>
-                </tr>`;
-            });
-
-            html += '</table><p><a href="/admin">← Назад</a></p>';
-            res.send(html);
+            res.json({ threshold: DEVICE_ALERT_THRESHOLD, devices });
         });
     });
 });
 
-// Полная очистка данных об устройствах (152-ФЗ: нужно уметь удалять)
-app.post('/admin/devices/purge', adminAuth, (req, res) => {
-    db.run("UPDATE logs SET device_hash = NULL", () => {
-        db.run("DELETE FROM student_devices", () => {
-            db.run("DELETE FROM devices", () => res.redirect('/admin/devices'));
-        });
-    });
-});
-
-app.get('/admin/logs/:studentId', adminAuth, (req, res) => {
-    db.all("SELECT * FROM logs WHERE student_id = ? ORDER BY created_at DESC LIMIT 50", [req.params.studentId], (err, rows) => {
-        let html = `<meta charset="UTF-8"><style>body{font-family:sans-serif;} .cheat{background:#fee2e2;}</style><h2>Логи (Ученик: ${req.params.studentId})</h2><a href="/admin">← Назад</a><br><br><table border="1" cellpadding="8" style="border-collapse:collapse; width:100%;"><tr><th>Время</th><th>Действие</th><th>Время решения</th><th>Ввод</th></tr>`;
-        
-        rows.forEach(r => {
-            let details = {};
-            try { details = JSON.parse(r.details); } catch(e){}
-            
-            // Если ответил правильно быстрее 3 секунд
-            const isSuspicious = (r.action === 'answer_submit' && details.correct && details.timeSec < 3);
-            const trClass = isSuspicious ? 'class="cheat"' : '';
-            
-            html += `<tr ${trClass}>
-                <td>${new Date(r.created_at).toLocaleString('ru-RU')}</td>
-                <td>${r.action} ${details.correct ? '✅' : (details.correct === false ? '❌' : '')}</td>
-                <td>${details.timeSec !== undefined ? details.timeSec + ' сек' : '-'} ${isSuspicious ? '🚩' : ''}</td>
-                <td>${details.input || '-'}</td>
-            </tr>`;
-        });
-        res.send(html + `</table>`);
-    });
+app.post('/api/admin/devices/purge', adminAuth, (req, res) => {
+    runAsync([
+        next => db.run("UPDATE logs SET device_hash = NULL", () => next()),
+        next => db.run("UPDATE sessions SET device_hash = NULL", () => next()),
+        next => db.run("DELETE FROM student_devices", () => next()),
+        next => db.run("DELETE FROM devices", () => next())
+    ], () => res.json({ success: true }));
 });
 
 // --- ПУБЛИЧНАЯ СТАТИСТИКА ТЕМ ---

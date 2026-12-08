@@ -240,13 +240,14 @@ function renderHittiteAdminFiltered() {
     drawHeatmapCanvas(filtered);
 
     // Сортируем таблицу от самых точных к самым далёким
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const sorted = [...filtered].sort((a, b) => (a.distance_km ?? 99999) - (b.distance_km ?? 99999));
     const tbody = document.getElementById('hittite-admin-tbody');
     tbody.innerHTML = sorted.map(p => {
         const badgeColor = p.distance_km <= 250 ? '#1e8449' : (p.distance_km <= 650 ? '#b9770e' : '#64748b');
         return `<tr style="border-top:1px solid #e2e8f0;">
-            <td style="padding:6px 10px; font-weight:500;">${p.name || 'Без имени'}</td>
-            <td style="padding:6px 10px; color:var(--muted);">${p.class_name || '—'}</td>
+            <td style="padding:6px 10px; font-weight:500;">${esc(p.name || 'Без имени')}</td>
+            <td style="padding:6px 10px; color:var(--muted);">${esc(p.class_name || '—')}</td>
             <td style="padding:6px 10px; font-weight:bold; color:${badgeColor};">~${p.distance_km} км</td>
         </tr>`;
     }).join('') || '<tr><td colspan="3" style="padding:10px; text-align:center; color:var(--muted);">Пока нет ответов</td></tr>';

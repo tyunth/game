@@ -39,8 +39,8 @@ function hashDeviceStr(str) {
 function collectDevicePayload() {
     const ua = navigator.userAgent || '';
     const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
-    const screenStr = `${window.screen.width}x${window.screen.height}`;
-    const viewport = `${window.innerWidth}x${window.innerHeight}`;
+    const screenStr = window.screen ? `${window.screen.width}x${window.screen.height}` : '';
+    const viewport = `${window.innerWidth || 0}x${window.innerHeight || 0}`;
     const dpr = window.devicePixelRatio || 1;
     const lang = navigator.language || '';
     const langs = (navigator.languages || []).join(',');
@@ -109,6 +109,7 @@ window.onload = () => {
         if (saved && allStudents.find(s => s.id === saved)) {
             state.studentId = saved;
             registerDevice();
+            Logger.send('login', { auto: true });
             fetchTopicStats();
             loadProgress();
             showScreen('map-screen');
@@ -150,6 +151,7 @@ function login() {
 
 function proceedLogin() {
     registerDevice();
+    Logger.send('login', { auto: false });
     fetchTopicStats();
     loadProgress();
     showScreen('map-screen');
@@ -310,6 +312,7 @@ function selectTopic(id) {
     state.hearts = 3; state.score = 0; state.hintsUsed = 0;
     state.sessionFlags = []; state.borrowStreak = 0; state.mixedQueue = []; state.multQueue = [];
 
+    Logger.send('session_start', { topic: id, targetScore: state.targetScore });
     updateHearts();
     document.getElementById('ui-score').innerText = `0/${state.targetScore}`;
     showScreen('game-screen');
@@ -476,8 +479,15 @@ function updateHearts() {
     document.getElementById('ui-hearts').innerText = '❤️'.repeat(state.hearts) + '🖤'.repeat(3 - Math.max(0, state.hearts));
 }
 
-function showTheoryModal() { openGenericModal('Правило', state.currentTopic.theory); }
-function showHint() { state.hintsUsed++; openGenericModal('Умная подсказка', state.currentTask.hint); }
+function showTheoryModal() {
+    Logger.send('show_theory', { topic: state.currentTopic && state.currentTopic.id });
+    openGenericModal('Правило', state.currentTopic.theory);
+}
+function showHint() {
+    state.hintsUsed++;
+    Logger.send('show_hint', { topic: state.currentTopic && state.currentTopic.id });
+    openGenericModal('Умная подсказка', state.currentTask.hint);
+}
 
 function showAchievements() {
     const owned = state.achievements || [];
@@ -540,6 +550,14 @@ function goToMap() { stopTimer(); clearReveal(); loadProgress(); showScreen('map
 
 function endSession(medal) {
     stopTimer(); clearReveal();
+    Logger.send('session_end', {
+        topic: state.currentTopic && state.currentTopic.id,
+        medal,
+        score: state.score,
+        targetScore: state.targetScore,
+        hintsUsed: state.hintsUsed,
+        hearts: state.hearts
+    });
     showScreen('result-screen');
     document.getElementById('ui-medal').innerText = medal === 'gold' ? '🥇' : '🥈';
     document.getElementById('ui-result-title').innerText = medal === 'gold' ? 'Победа!' : 'Тренировка окончена';
