@@ -397,6 +397,7 @@ window.TOPICS['fraction_add_sub'] = {
         if (t.phase === 'den') {
             const d = parseInt(val);
             if (!d || d < t.lcm || d % t.d1 !== 0 || d % t.d2 !== 0) return handleResult(false, val);
+            if (d > t.lcm && !state.sessionFlags.includes('stubborn')) state.sessionFlags.push('stubborn');
             t.chosenDen = d; t.phase = 'nums'; state.currentInput = ''; state.inputFocus = 'n1';
             document.getElementById('as-work').innerHTML = `<span class="frac-part"><div class="input-num input-active" id="inp-as-n1" onclick="setAsFocus('n1')" style="min-width:50px; min-height:42px; font-size:1.6rem;">?</div><div class="frac-den">${d}</div></span><span>${t.op}</span><span class="frac-part"><div class="input-num" id="inp-as-n2" onclick="setAsFocus('n2')" style="min-width:50px; min-height:42px; font-size:1.6rem;">?</div><div class="frac-den">${d}</div></span>`;
             return;

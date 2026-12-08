@@ -124,38 +124,13 @@ window.TOPICS['mixed_add_sub'] = {
                     </div>
                 </div>`;
         } else if (t.phase === 'reduce') {
-            t.userFinN = null; t.userFinD = null;
-            state.inputFocus = 'fn';
-            const rawPreview = fmtMixedHTML(t.rawW, t.rawN, t.rawD);
-            const fixedWhole = t.rawW > 0 ? `<span class="frac-whole" style="font-size:2.2rem;">${t.rawW}</span>` : '';
-
-            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                    ✅ Считано верно! Сначала сократи дробную часть:
-                </div>
-                <div class="frac-block" style="font-size:2rem; align-items:center;">
-                    ${rawPreview} <span style="margin:0 10px;">=</span>
-                    ${fixedWhole}
-                    <div class="input-frac" style="font-size:1.6rem;">
-                        <div class="input-num input-active" id="inp-mx-fn" onclick="setMixedFocus('fn')" style="min-width:50px; min-height:42px;">?</div>
-                        <div class="input-den" id="inp-mx-fd" onclick="setMixedFocus('fd')" style="min-width:50px; min-height:42px;">?</div>
-                    </div>
-                </div>`;
+            FracHelper.renderReduce(t, box, {
+                workId: 'mx-work',
+                prefix: 'inp-mx',
+                title: '✅ Считано верно! Сначала сократи дробную часть:'
+            });
         } else if (t.phase === 'mixed') {
-            t.userFinW = null; t.userFinN = null;
-            state.inputFocus = 'fw';
-            const rawPreview = fmtMixedHTML(t.rawW, t.rawN, t.rawD);
-
-            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                    ✅ Теперь выдели целую часть:
-                </div>
-                <div class="frac-block" style="font-size:2rem; align-items:center;">
-                    ${rawPreview} <span style="margin:0 10px;">=</span>
-                    <div class="input-whole input-active" id="inp-mx-fw" onclick="setMixedFocus('fw')" style="min-width:55px; min-height:55px; font-size:1.8rem; margin-right:6px;">?</div>
-                    <div class="input-frac" style="font-size:1.6rem;">
-                        <div class="input-num" id="inp-mx-fn" onclick="setMixedFocus('fn')" style="min-width:50px; min-height:42px;">?</div>
-                        <div class="frac-den" style="min-width:50px; min-height:42px; color:var(--text);">${t.rawD}</div>
-                    </div>
-                </div>`;
+            FracHelper.renderMixed(t, box, { workId: 'mx-work', prefix: 'inp-mx' });
         }
     },
     onNum(t, num) {
@@ -168,23 +143,19 @@ window.TOPICS['mixed_add_sub'] = {
         } else if (t.phase === 'borrow') {
             document.getElementById('inp-mx-borrow').innerText = state.currentInput;
         } else if (['final', 'reduce', 'mixed'].includes(t.phase)) {
-            document.getElementById(`inp-mx-${state.inputFocus}`).innerText = state.currentInput;
-            if (state.inputFocus === 'fw') t.userFinW = parseInt(state.currentInput);
-            if (state.inputFocus === 'fn') t.userFinN = parseInt(state.currentInput);
-            if (state.inputFocus === 'fd') t.userFinD = parseInt(state.currentInput);
+            FracHelper.onFinalNum(t, 'inp-mx');
         }
     },
     onClear(t) {
+        if (['final', 'reduce', 'mixed'].includes(t.phase)) {
+            FracHelper.onFinalClear(t, 'inp-mx', t.phase !== 'final');
+            return;
+        }
         const el = document.getElementById(t.phase === 'den' ? 'inp-mx-den' : t.phase === 'borrow' ? 'inp-mx-borrow' : `inp-mx-${state.inputFocus}`);
         if (el) el.innerText = '?';
         if (t.phase === 'nums') {
             if (state.inputFocus === 'n1' && !t.lockN1) t.userN1 = null;
             if (state.inputFocus === 'n2' && !t.lockN2) t.userN2 = null;
-        }
-        if (['final', 'reduce', 'mixed'].includes(t.phase)) {
-            if (state.inputFocus === 'fw') t.userFinW = null;
-            if (state.inputFocus === 'fn') t.userFinN = null;
-            if (state.inputFocus === 'fd' && t.phase !== 'final') t.userFinD = null;
         }
     },
     onEnter(t) {
@@ -194,6 +165,7 @@ window.TOPICS['mixed_add_sub'] = {
             if (!d || d < t.lcm || d % t.d1 !== 0 || d % t.d2 !== 0) return handleResult(false, val);
             t.commonDen = d;
             if (d > t.lcm) {
+                if (!state.sessionFlags.includes('stubborn')) state.sessionFlags.push('stubborn');
                 const toast = document.getElementById('mx-toast');
                 toast.style.display = 'block';
                 toast.innerText = `💡 Можно было взять ${t.lcm}, но с ${d} тоже решим!`;
@@ -255,31 +227,10 @@ window.TOPICS['mixed_add_sub'] = {
             return handleResult(true, `${t.rawW} ${t.rawN}/${t.rawD}`);
         }
         if (t.phase === 'reduce') {
-            if (t.userFinN === null || t.userFinD === null) {
-                if (t.userFinN !== null && t.userFinD === null) setMixedFocus('fd');
-                return;
-            }
-            const g = getGCD(t.rawN, t.rawD);
-            const expN = t.rawN / g, expD = t.rawD / g;
-            if (t.userFinN !== expN || t.userFinD !== expD) return handleResult(false, `${t.userFinN}/${t.userFinD}`);
-
-            t.rawN = expN; t.rawD = expD;
-            if (t.rawN >= t.rawD) {
-                t.phase = 'mixed';
-                this.render(t);
-                return;
-            }
-            return handleResult(true, `${t.rawW} ${t.rawN}/${t.rawD}`);
+            return FracHelper.enterReduce(t, this, 'mx-work', 'inp-mx');
         }
         if (t.phase === 'mixed') {
-            if (t.userFinW === null || t.userFinN === null) {
-                if (t.userFinW !== null && t.userFinN === null) setMixedFocus('fn');
-                return;
-            }
-            const expW = t.rawW + Math.floor(t.rawN / t.rawD);
-            const expN = t.rawN % t.rawD;
-            const isOk = (t.userFinW === expW && t.userFinN === expN);
-            return handleResult(isOk, `${t.userFinW} ${t.userFinN}/${t.rawD}`);
+            return FracHelper.enterMixed(t, 'mx-work', 'inp-mx');
         }
     },
     getErrorEl(t) {
@@ -289,15 +240,10 @@ window.TOPICS['mixed_add_sub'] = {
         const total = t.isAdd
             ? ((t.w1 + t.w2) * t.lcm + t.n1 * (t.lcm / t.d1) + t.n2 * (t.lcm / t.d2))
             : ((t.w1 - t.w2) * t.lcm + t.n1 * (t.lcm / t.d1) - t.n2 * (t.lcm / t.d2));
-        const g = getGCD(total, t.lcm), rn = total / g, rd = t.lcm / g;
-        const w = Math.floor(rn / rd), rem = rn % rd;
-        document.getElementById('ui-retry').innerText = `Правильный ответ: ${rem === 0 ? w : (w > 0 ? `${w} ${rem}/${rd}` : `${rem}/${rd}`)}`;
+        document.getElementById('ui-retry').innerText = `Правильный ответ: ${FracHelper.formatReduced(total, t.lcm)}`;
     }
 };
 
 function setMixedFocus(f) {
-    state.inputFocus = f; state.currentInput = '';
-    document.querySelectorAll('#mx-work .input-active').forEach(e => e.classList.remove('input-active'));
-    const el = document.getElementById('inp-mx-' + f);
-    if (el) el.classList.add('input-active');
+    FracHelper.setFocus('mx-work', 'inp-mx', f);
 }

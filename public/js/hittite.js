@@ -313,13 +313,17 @@ function submitHittiteGuess() {
         btn.disabled = false;
         if (!res.success) return;
         hittiteState.answered = true;
+        const unlocked = Array.isArray(res.newAchievements) ? res.newAchievements : [];
+        if (unlocked.length && typeof state !== 'undefined') {
+            state.achievements = [...new Set([...(state.achievements || []), ...unlocked])];
+        }
         if (res.isNew && typeof loadProgress === 'function') loadProgress();
-        showHittiteAnsweredState(res.distanceKm, res.isNew);
+        showHittiteAnsweredState(res.distanceKm, res.isNew, unlocked);
     })
     .catch(() => { btn.disabled = false; });
 }
 
-function showHittiteAnsweredState(distanceKm, isNew) {
+function showHittiteAnsweredState(distanceKm, isNew, newAchievements = []) {
     document.getElementById('hittite-submit-btn').style.display = 'none';
     document.getElementById('hittite-heat-toggle').style.display = 'block';
     document.getElementById('hittite-desc').innerHTML = 'Твой выбор зафиксирован! Сравни с реальным расположением и ответами других ребят:';
@@ -340,8 +344,10 @@ function showHittiteAnsweredState(distanceKm, isNew) {
     else verdict = `🧭 Твоя точка в ~${distanceKm} км от столицы хеттов (Хаттусы).`;
 
     const xpNote = isNew ? '<div style="color:var(--success); font-weight:bold; margin-top:4px;">+30 XP за участие в декаде!</div>' : '';
+    const achNames = newAchievements.map(id => typeof achName === 'function' ? achName(id) : id);
+    const achNote = achNames.length ? `<div style="color:var(--primary); font-weight:bold; margin-top:4px;">🏆 Новая награда: ${achNames.join(', ')}</div>` : '';
     const resBox = document.getElementById('hittite-result-box');
-    resBox.innerHTML = `<div>${verdict}</div>${xpNote}`;
+    resBox.innerHTML = `<div>${verdict}</div>${xpNote}${achNote}`;
     resBox.style.display = 'block';
 
     loadAndDrawHeatmap();

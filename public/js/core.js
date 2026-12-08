@@ -22,9 +22,64 @@ const Logger = {
         fetch('/api/log', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ studentId: state.studentId, action, details, deviceHash: state.deviceHash })
-        });
+        }).catch(() => {});
     }
 };
+
+function hashDeviceStr(str) {
+    let h1 = 0x811c9dc5, h2 = 0xdeadbeef;
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 0x01000193);
+        h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+    }
+    return ((h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0')).slice(0, 16);
+}
+
+function collectDevicePayload() {
+    const ua = navigator.userAgent || '';
+    const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+    const screenStr = `${window.screen.width}x${window.screen.height}`;
+    const viewport = `${window.innerWidth}x${window.innerHeight}`;
+    const dpr = window.devicePixelRatio || 1;
+    const lang = navigator.language || '';
+    const langs = (navigator.languages || []).join(',');
+    let tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    const tzOffset = new Date().getTimezoneOffset();
+    const touch = navigator.maxTouchPoints || 0;
+    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const cores = navigator.hardwareConcurrency || 0;
+    const memory = navigator.deviceMemory || null;
+    const dnt = navigator.doNotTrack || '';
+    const standalone = !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone);
+    const sigSource = [ua, platform, screenStr, dpr, lang, tz, touch, cores, memory].join('|');
+    return {
+        hash: hashDeviceStr(sigSource),
+        ua, platform, screen: screenStr, viewport, dpr,
+        lang, langs, tz, tzOffset, touch, coarse,
+        cores, memory, dnt, standalone
+    };
+}
+
+function registerDevice() {
+    if (!state.studentId) return;
+    const device = collectDevicePayload();
+    state.deviceHash = device.hash;
+    fetch('/api/device/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId: state.studentId, device })
+    }).then(r => r.ok ? r.json() : null).then(res => {
+        if (res && res.hash) state.deviceHash = res.hash;
+    }).catch(() => {});
+}
+
+window.addEventListener('pagehide', () => {
+    if (!state.studentId || !state.deviceHash || !navigator.sendBeacon) return;
+    const payload = new Blob([JSON.stringify({ studentId: state.studentId, deviceHash: state.deviceHash })], { type: 'application/json' });
+    navigator.sendBeacon('/api/device/leave', payload);
+});
 
 let timerInterval; let taskSeconds = 0;
 function formatTime(sec) {
@@ -41,6 +96,9 @@ function stopTimer() { clearInterval(timerInterval); }
 
 window.onload = () => {
     loadAchievementsCatalog();
+    fetch('/api/topics-config').then(r => r.json()).then(cfg => {
+        if (cfg && cfg.topicNames) Object.assign(topicNames, cfg.topicNames);
+    }).catch(() => {});
     fetch('/api/students').then(res => res.json()).then(data => {
         allStudents = data;
         const classSet = new Set(data.map(s => s.class_name).filter(c => c));
@@ -50,6 +108,7 @@ window.onload = () => {
         const saved = localStorage.getItem('studentId');
         if (saved && allStudents.find(s => s.id === saved)) {
             state.studentId = saved;
+            registerDevice();
             fetchTopicStats();
             loadProgress();
             showScreen('map-screen');
@@ -90,6 +149,7 @@ function login() {
 }
 
 function proceedLogin() {
+    registerDevice();
     fetchTopicStats();
     loadProgress();
     showScreen('map-screen');
@@ -223,13 +283,19 @@ function showScreen(id) {
 }
 
 const recentTasks = {};
+function taskSignature(task) {
+    if (!task) return '';
+    return task.key || (task.html ? `${task.text}|${task.html}` : task.text);
+}
 function generateTask(topicId) {
     const list = recentTasks[topicId] || (recentTasks[topicId] = []);
     let task = window.TOPICS[topicId].generate();
-    for (let i = 0; i < 12 && list.includes(task.text); i++) {
+    let sig = taskSignature(task);
+    for (let i = 0; i < 12 && list.includes(sig); i++) {
         task = window.TOPICS[topicId].generate();
+        sig = taskSignature(task);
     }
-    list.push(task.text);
+    list.push(sig);
     if (list.length > 150) list.shift();
     return task;
 }
@@ -325,18 +391,30 @@ function updateDisplay() {
         : (state.currentInput || '?');
 }
 
+let shakeTimer = null;
 function shakeElement(el) {
     if (!el) el = document.getElementById('ui-answer');
+    clearTimeout(shakeTimer);
+    state.locked = true;
     el.classList.add('error-shake');
     document.getElementById('ui-retry').innerText = 'Попробуй ещё раз';
-    setTimeout(() => {
+    shakeTimer = setTimeout(() => {
         el.classList.remove('error-shake');
+        state.locked = false;
         state.currentInput = '';
         clearAnswer();
     }, 600);
 }
 
 function handleResult(isCorrect, val, customErrEl = null) {
+    const timeSec = state.startTime ? +((Date.now() - state.startTime) / 1000).toFixed(1) : 0;
+    Logger.send('answer_submit', {
+        topic: state.currentTopic && state.currentTopic.id,
+        correct: !!isCorrect,
+        timeSec,
+        input: val !== undefined && val !== null ? String(val) : ''
+    });
+
     if (isCorrect) {
         state.score++;
         document.getElementById('ui-score').innerText = `${state.score}/${state.targetScore}`;
@@ -355,6 +433,7 @@ function handleResult(isCorrect, val, customErrEl = null) {
 
 let revealTimer = null;
 function clearReveal() {
+    clearTimeout(shakeTimer);
     if (revealTimer) { clearInterval(revealTimer); revealTimer = null; }
     const btn = document.getElementById('btn-next');
     if (btn) btn.style.display = 'none';

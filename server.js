@@ -92,6 +92,19 @@ db.serialize(() => {
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	)`);
 
+    // Бэкфилл достижения hittite_seeker для учеников, которые уже ответили на карту ранее
+    db.all("SELECT g.student_id, s.achievements FROM hittite_guesses g JOIN students s ON s.id = g.student_id", [], (err, rows) => {
+        if (err || !rows) return;
+        rows.forEach(r => {
+            let achs = [];
+            try { achs = JSON.parse(r.achievements || '[]'); } catch (e) {}
+            if (!achs.includes('hittite_seeker')) {
+                achs.push('hittite_seeker');
+                db.run("UPDATE students SET achievements = ? WHERE id = ?", [JSON.stringify(achs), r.student_id]);
+            }
+        });
+    });
+
     // Колонка отпечатка в логах и сессиях (ALTER — только если колонки ещё нет)
     db.all("PRAGMA table_info(logs)", (e1, c1) => {
         if (!c1.some(c => c.name === 'device_hash')) {
@@ -105,11 +118,19 @@ db.serialize(() => {
     });
 });
 
-const getTodayDate = () => new Date().toISOString().split('T')[0];
-const getYesterdayDate = () => {
-    const d = new Date(); d.setDate(d.getDate() - 1);
-    return d.toISOString().split('T')[0];
+const ALMATY_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Almaty',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+});
+const formatAlmatyDate = (d = new Date()) => ALMATY_DATE_FMT.format(d);
+const shiftDateStr = (dateStr, deltaDays) => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + deltaDays, 12)).toISOString().split('T')[0];
 };
+const getTodayDate = () => formatAlmatyDate(new Date());
+const getYesterdayDate = () => shiftDateStr(getTodayDate(), -1);
 
 // Выполняет список асинхронных задач и вызывает done, когда все завершены
 function runAsync(tasks, done) {
@@ -118,20 +139,41 @@ function runAsync(tasks, done) {
     tasks.forEach(fn => fn(() => { if (--left === 0) done(); }));
 };
 
+// --- ЕДИНЫЙ РЕЕСТР ТЕМ ---
+const TOPICS_META = {
+    factor:                 { title: 'Множители',               active: false },
+    nod:                    { title: 'НОД',                     active: false },
+    nok:                    { title: 'НОК',                     active: false },
+    fraction_basics:        { title: 'Дроби',                   active: false },
+    mixed_to_improper:      { title: 'В неправильную',          active: false },
+    improper_to_mixed:      { title: 'Выделение целого',        active: false },
+    fraction_equiv:         { title: 'Новый знаменатель',       active: false },
+    fraction_compare:       { title: 'Сравнение дробей',        active: false },
+    fraction_simplify:      { title: 'Простое сокращение',      active: false },
+    fraction_simplify_hard: { title: 'Сокращение дробей',       active: true, jeweler: true },
+    fraction_mult_cross:    { title: 'Умножение (Крест)',       active: false },
+    fraction_add_sub:       { title: 'Сложение и вычитание',    active: false, jeweler: true },
+    mixed_add_sub:          { title: 'Смешанные числа (+ / −)', active: true, jeweler: true },
+    fraction_mult_full:     { title: 'Умножение дробей',        active: true, jeweler: true }
+};
+const ACTIVE_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].active);
+const JEWELER_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].jeweler);
+const TOPIC_NAMES = Object.fromEntries(Object.entries(TOPICS_META).map(([id, m]) => [id, m.title]));
+
 // --- НЕДЕЛЯ И КОМАНДНЫЙ ЗАЧЁТ ---
 const MIN_DAYS_FOR_SCORE = 1;  // столько дней нужно, чтобы попасть в зачёт
-const TOPICS_COUNT = 3;        // количество доступных тем
+const TOPICS_COUNT = ACTIVE_TOPICS.length; // количество доступных актуальных тем
 
-// Понедельник выбранной недели + воскресенье + сегодня
+// Понедельник выбранной недели + воскресенье + сегодня (по времени Asia/Almaty)
 function getWeekInfo(offset = 0) {
     const today = getTodayDate();
-    const now = new Date();
-    now.setDate(now.getDate() + (offset * 7));
-    const dow = (now.getDay() + 6) % 7; // 0 = понедельник
+    const [y, m, d] = today.split('-').map(Number);
+    const now = new Date(Date.UTC(y, m - 1, d + (offset * 7), 12));
+    const dow = (now.getUTCDay() + 6) % 7; // 0 = понедельник
     const monday = new Date(now);
-    monday.setDate(monday.getDate() - dow);
+    monday.setUTCDate(monday.getUTCDate() - dow);
     const sunday = new Date(monday);
-    sunday.setDate(sunday.getDate() + 6);
+    sunday.setUTCDate(sunday.getUTCDate() + 6);
     return { 
         monday, 
         mondayStr: monday.toISOString().split('T')[0], 
@@ -141,21 +183,22 @@ function getWeekInfo(offset = 0) {
 }
 
 const ACHIEVEMENTS = {
-    socializer:    { icon: '🤝', title: 'Связной',         desc: 'Разбудить одноклассника по ссылке.' },
-    first_gold:    { icon: '🥇', title: 'Золотой старт',   desc: 'Получить первую золотую медаль.' },
-    flawless:      { icon: '🛡️', title: 'Ни царапины',      desc: 'Золото без единой ошибки и без подсказок.' },
-    on_edge:       { icon: '😰', title: 'На волоске',       desc: 'Золото, совершив две ошибки (осталось одно сердечко).' },
-    universal:     { icon: '🎓', title: 'Универсал',        desc: 'Золото по всем трём темам за один день.' },
-    marathon:      { icon: '🏃', title: 'Марафонец',         desc: 'Стрик 7 дней подряд в одной теме.' },
-    first_session: { icon: '🚀', title: 'Первый шаг',        desc: 'Завершить первую тренировку.' },
-    no_hints:      { icon: '💡', title: 'Самостоятельный',   desc: 'Завершить тренировку без единой подсказки.' },
-    streak_3:      { icon: '🔥', title: 'В ударе',           desc: 'Заниматься 3 дня подряд.' },
-    streak_30:     { icon: '🗓️', title: 'Месяц дисциплины', desc: 'Заниматься 30 дней подряд.' },
-    hundred:       { icon: '💯', title: 'Сотник',            desc: 'Сыграть 100 тренировок.' },
-    curious:       { icon: '🤔', title: 'Любопытный',        desc: 'Нажать на запрещённый калькулятор.' },
-    stubborn:      { icon: '🐂', title: 'Упрямый танк',      desc: 'Решить пример через большой общий знаменатель вместо НОК.' },
-    accountant:    { icon: '🏦', title: 'Бухгалтер',         desc: 'Безошибочно занять единицу у целого числа 3 раза за одну сессию.' },
-    jeweler:       { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении или сложении/вычитании без подсказок.' }
+    socializer:     { icon: '🤝', title: 'Связной',          desc: 'Разбудить одноклассника по ссылке.' },
+    first_gold:     { icon: '🥇', title: 'Золотой старт',    desc: 'Получить первую золотую медаль.' },
+    flawless:       { icon: '🛡️', title: 'Ни царапины',       desc: 'Золото без единой ошибки и без подсказок.' },
+    on_edge:        { icon: '😰', title: 'На волоске',        desc: 'Золото, совершив две ошибки (осталось одно сердечко).' },
+    universal:      { icon: '🎓', title: 'Универсал',         desc: 'Золото по всем актуальным темам за один день.' },
+    marathon:       { icon: '🏃', title: 'Марафонец',         desc: 'Стрик 7 дней подряд в одной теме.' },
+    first_session:  { icon: '🚀', title: 'Первый шаг',        desc: 'Завершить первую тренировку.' },
+    no_hints:       { icon: '💡', title: 'Самостоятельный',   desc: 'Завершить тренировку без единой подсказки.' },
+    streak_3:       { icon: '🔥', title: 'В ударе',           desc: 'Заниматься 3 дня подряд.' },
+    streak_30:      { icon: '🗓️', title: 'Месяц дисциплины',  desc: 'Заниматься 30 дней подряд.' },
+    hundred:        { icon: '💯', title: 'Сотник',            desc: 'Сыграть 100 тренировок.' },
+    curious:        { icon: '🤔', title: 'Любопытный',        desc: 'Нажать на запрещённый калькулятор.' },
+    stubborn:       { icon: '🐂', title: 'Упрямый танк',      desc: 'Решить пример через большой общий знаменатель вместо НОК.' },
+    accountant:     { icon: '🏦', title: 'Бухгалтер',         desc: 'Безошибочно занять единицу у целого числа 3 раза за одну сессию.' },
+    jeweler:        { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении, сложении/вычитании или умножении без подсказок.' },
+    hittite_seeker: { icon: '🗺️', title: 'По следам хеттов',  desc: 'Отметить Хеттское царство на карте.' }
 };
 
 // Правила выдачи: [id, условие]
@@ -163,7 +206,7 @@ const ACH_CHECKS = [
     ['first_gold',    c => c.medal === 'gold'],
     ['flawless',      c => c.medal === 'gold' && c.heartsLeft === 3 && c.hints === 0],
     ['on_edge',       c => c.medal === 'gold' && c.heartsLeft === 1],
-    ['universal',     c => c.goldTopicsToday >= 3],
+    ['universal',     c => c.goldTopicsToday >= TOPICS_COUNT],
     ['marathon',      c => c.topicStreak >= 7],
     ['first_session', c => c.games >= 1],
     ['no_hints',      c => c.hints === 0],
@@ -173,7 +216,7 @@ const ACH_CHECKS = [
     ['curious',       c => c.triedCalculator],
     ['stubborn',      c => c.flags.includes('stubborn')],
     ['accountant',    c => c.flags.includes('accountant')],
-    ['jeweler',       c => c.medal === 'gold' && c.hints === 0 && ['fraction_simplify_hard', 'fraction_add_sub', 'mixed_add_sub','fraction_mult_full'].includes(c.topicId)]
+    ['jeweler',       c => c.medal === 'gold' && c.hints === 0 && JEWELER_TOPICS.includes(c.topicId)]
 ];
 
 function evaluateAchievements(ctx, owned) {
@@ -184,6 +227,10 @@ function evaluateAchievements(ctx, owned) {
 
 app.get('/api/achievements', (req, res) => {
     res.json(Object.entries(ACHIEVEMENTS).map(([id, a]) => ({ id, ...a })));
+});
+
+app.get('/api/topics-config', (req, res) => {
+    res.json({ topics: TOPICS_META, activeTopics: ACTIVE_TOPICS, topicNames: TOPIC_NAMES });
 });
 
 // --- API РОУТЫ ---
@@ -632,8 +679,7 @@ app.get('/admin', adminAuth, (req, res) => {
             const classOptions = classRows.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
 
             
-			const ACTIVE_TOPICS = ['fraction_simplify_hard', 'fraction_mult_full', 'mixed_add_sub'];
-			const topicNames = { factor: 'Множители', nod: 'НОД', nok: 'НОК', fraction_basics: 'Дроби', fraction_simplify: 'Простое сокращение', fraction_simplify_hard: 'Сокращение дробей', mixed_to_improper: 'В неправильную', improper_to_mixed: 'Выделение целого', fraction_equiv: 'Новый знаменатель', fraction_compare: 'Сравнение', fraction_mult_cross: 'Умножение и крест', fraction_add_sub: 'Сложение и вычитание дробей', mixed_add_sub: 'Смешанные числа (+ / -)', fraction_mult_full: 'Умножение дробей' };			const style = `<style>
+			const topicNames = TOPIC_NAMES;			const style = `<style>
                 body{font-family:sans-serif; padding:20px; color:#333; background:#f9fbfc;}
                 h2{margin-top:0;}
                 .dashboard{background:#eaf3ff; border:1px solid #cfe1ff; border-radius:10px; padding:14px 18px; margin-bottom:16px; font-size:1.1rem;}
@@ -973,7 +1019,7 @@ app.get('/api/hittite-status/:studentId', (req, res) => {
 
 app.post('/api/hittite-guess', (req, res) => {
     const { studentId, x, y } = req.body;
-    if (!studentId || typeof x !== 'number' || typeof y !== 'number') {
+    if (!studentId || typeof studentId !== 'string' || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) {
         return res.status(400).json({ error: 'Invalid data' });
     }
 
@@ -985,19 +1031,40 @@ app.post('/api/hittite-guess', (req, res) => {
     const dyKm = (y - targetY) * 34;
     const distanceKm = Math.round(Math.sqrt(dxKm * dxKm + dyKm * dyKm));
 
-    db.run(
-        `INSERT OR IGNORE INTO hittite_guesses (student_id, x, y, distance_km) VALUES (?, ?, ?, ?)`,
-        [studentId, x, y, distanceKm],
-        function (err) {
-            if (err) return res.status(500).json({ error: err.message });
-            const isNew = this.changes > 0;
-            if (isNew) {
-                // Начисляем +30 XP за участие в декаде общественных наук
-                db.run(`UPDATE students SET xp = COALESCE(xp, 0) + 30 WHERE id = ?`, [studentId]);
+    db.get('SELECT achievements FROM students WHERE id = ?', [studentId], (errStud, student) => {
+        if (errStud) return res.status(500).json({ error: errStud.message });
+        if (!student) return res.status(404).json({ error: 'Ученик не найден' });
+
+        db.run(
+            `INSERT OR IGNORE INTO hittite_guesses (student_id, x, y, distance_km) VALUES (?, ?, ?, ?)`,
+            [studentId, x, y, distanceKm],
+            function (err) {
+                if (err) return res.status(500).json({ error: err.message });
+                const isNew = this.changes > 0;
+                if (!isNew) {
+                    return res.json({ success: true, isNew: false, distanceKm, target: { x: targetX, y: targetY }, newAchievements: [] });
+                }
+
+                let owned = [];
+                try { owned = JSON.parse(student.achievements || '[]'); } catch (e) {}
+                const newAchievements = [];
+                if (!owned.includes('hittite_seeker')) {
+                    owned.push('hittite_seeker');
+                    newAchievements.push('hittite_seeker');
+                }
+
+                // Начисляем +30 XP за участие в декаде общественных наук и выдаём ачивку
+                db.run(
+                    `UPDATE students SET xp = COALESCE(xp, 0) + 30, achievements = ? WHERE id = ?`,
+                    [JSON.stringify(owned), studentId],
+                    (errUpd) => {
+                        if (errUpd) return res.status(500).json({ error: errUpd.message });
+                        res.json({ success: true, isNew: true, distanceKm, target: { x: targetX, y: targetY }, newAchievements });
+                    }
+                );
             }
-            res.json({ success: true, isNew, distanceKm, target: { x: targetX, y: targetY } });
-        }
-    );
+        );
+    });
 });
 
 // 3. Все точки для тепловой карты (можно открыть и ученикам после ответа, и на проекторе)

@@ -55,12 +55,6 @@ window.TOPICS['fraction_mult_full'] = {
         const conv1 = (w1 > 0 && d1 > 1);
         const needsConvert = (conv0 || conv1);
 
-        const fmtFactor = (w, rem, d) => {
-            if (d === 1) return `<span class="frac-whole">${w}</span>`;
-            if (w > 0) return `<span class="frac-whole">${w}</span><span class="frac-part"><span class="frac-num">${rem}</span><span class="frac-den">${d}</span></span>`;
-            return `<span class="frac-part"><span class="frac-num">${rem}</span><span class="frac-den">${d}</span></span>`;
-        };
-
         return {
             mode, w0, rem0, d0, w1, rem1, d1, conv0, conv1,
             state: { n0, n1, d0, d1 },
@@ -72,7 +66,7 @@ window.TOPICS['fraction_mult_full'] = {
             text: 'Выполни умножение:',
             html: `<div style="display:flex; flex-direction:column; align-items:center; width:100%;">
                 <div class="frac-block" style="font-size:2.1rem; margin-bottom:12px;">
-                    ${fmtFactor(w0, rem0, d0)} <span style="margin:0 10px;">×</span> ${fmtFactor(w1, rem1, d1)}
+                    ${fmtMixedHTML(w0, rem0, d0)} <span style="margin:0 10px;">×</span> ${fmtMixedHTML(w1, rem1, d1)}
                 </div>
                 <div id="mf-work" style="width:100%; display:flex; flex-direction:column; align-items:center;"></div>
             </div>`,
@@ -152,48 +146,13 @@ window.TOPICS['fraction_mult_full'] = {
                     </div>`;
             }
         } else if (t.phase === 'reduce') {
-            t.userFinN = null; t.userFinD = null;
-            state.inputFocus = 'fn';
-            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                    ✅ Умножено верно! Сначала сократи дробь:
-                </div>
-                <div class="frac-block" style="font-size:2rem; align-items:center;">
-                    <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
-                    <span style="margin:0 10px;">=</span>
-                    <div class="input-frac" style="font-size:1.6rem;">
-                        <div class="input-num input-active" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:52px; min-height:44px;">?</div>
-                        <div class="input-den" id="inp-mf-fd" onclick="setMultFullFocus('fd')" style="min-width:52px; min-height:44px;">?</div>
-                    </div>
-                </div>`;
+            FracHelper.renderReduce(t, box, {
+                workId: 'mf-work',
+                prefix: 'inp-mf',
+                title: '✅ Умножено верно! Сначала сократи дробь:'
+            });
         } else if (t.phase === 'mixed') {
-            const exactWhole = (t.rawN % t.rawD === 0);
-            t.userFinW = null; t.userFinN = exactWhole ? 0 : null;
-            state.inputFocus = 'fw';
-
-            if (exactWhole) {
-                // Делится нацело -> одно поле ввода только для целой части
-                box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                        ✅ Числитель делится на знаменатель нацело! Введи целое число:
-                    </div>
-                    <div class="frac-block" style="font-size:2rem; align-items:center;">
-                        <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
-                        <span style="margin:0 10px;">=</span>
-                        <div class="input-whole input-active" id="inp-mf-fw" style="min-width:60px; min-height:52px; font-size:1.8rem;">?</div>
-                    </div>`;
-            } else {
-                box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
-                        ✅ Теперь выдели целую часть:
-                    </div>
-                    <div class="frac-block" style="font-size:2rem; align-items:center;">
-                        <span class="frac-part"><span class="frac-num">${t.rawN}</span><span class="frac-den">${t.rawD}</span></span>
-                        <span style="margin:0 10px;">=</span>
-                        <div class="input-whole input-active" id="inp-mf-fw" onclick="setMultFullFocus('fw')" style="min-width:52px; min-height:52px; font-size:1.7rem; margin-right:6px;">?</div>
-                        <div class="input-frac" style="font-size:1.5rem;">
-                            <div class="input-num" id="inp-mf-fn" onclick="setMultFullFocus('fn')" style="min-width:48px; min-height:40px;">?</div>
-                            <div class="frac-den" style="min-width:48px; min-height:40px; color:var(--text);">${t.rawD}</div>
-                        </div>
-                    </div>`;
-            }
+            FracHelper.renderMixed(t, box, { workId: 'mf-work', prefix: 'inp-mf' });
         }
     },
     onNum(t, num) {
@@ -205,23 +164,20 @@ window.TOPICS['fraction_mult_full'] = {
         } else if (t.phase === 'cross') {
             document.getElementById('inp-mf-div').innerText = state.currentInput;
         } else if (['mul_raw', 'reduce', 'mixed'].includes(t.phase)) {
-            document.getElementById(`inp-mf-${state.inputFocus}`).innerText = state.currentInput;
-            if (state.inputFocus === 'fw') t.userFinW = parseInt(state.currentInput);
-            if (state.inputFocus === 'fn') t.userFinN = parseInt(state.currentInput);
-            if (state.inputFocus === 'fd') t.userFinD = parseInt(state.currentInput);
+            FracHelper.onFinalNum(t, 'inp-mf');
         }
     },
     onClear(t) {
-        const el = document.getElementById(t.phase === 'cross' ? 'inp-mf-div' : `inp-mf-${state.inputFocus}`);
-        if (el) el.innerText = '?';
         if (t.phase === 'convert') {
+            const el = document.getElementById(`inp-mf-${state.inputFocus}`);
+            if (el) el.innerText = '?';
             if (state.inputFocus === 'c0' && t.conv0) t.userConv0 = null;
             if (state.inputFocus === 'c1' && t.conv1) t.userConv1 = null;
-        }
-        if (['mul_raw', 'reduce', 'mixed'].includes(t.phase)) {
-            if (state.inputFocus === 'fw') t.userFinW = null;
-            if (state.inputFocus === 'fn') t.userFinN = null;
-            if (state.inputFocus === 'fd') t.userFinD = null;
+        } else if (t.phase === 'cross') {
+            const el = document.getElementById('inp-mf-div');
+            if (el) el.innerText = '?';
+        } else if (['mul_raw', 'reduce', 'mixed'].includes(t.phase)) {
+            FracHelper.onFinalClear(t, 'inp-mf', true);
         }
     },
     onEnter(t) {
@@ -237,8 +193,9 @@ window.TOPICS['fraction_mult_full'] = {
             return;
         }
         if (t.phase === 'cross') {
+            if (t.sel.length !== 2 || !val) return;
             const div = parseInt(val);
-            if (!div || div <= 1 || t.sel.length !== 2) return handleResult(false, val);
+            if (!div || div <= 1) return handleResult(false, val);
             const p0 = t.sel[0], p1 = t.sel[1];
             if (t.state[p0] % div !== 0 || t.state[p1] % div !== 0) return handleResult(false, val);
 
@@ -275,53 +232,23 @@ window.TOPICS['fraction_mult_full'] = {
             return handleResult(true, `${expN}/${expD}`);
         }
         if (t.phase === 'reduce') {
-            if (t.userFinN === null || t.userFinD === null) {
-                if (t.userFinN !== null && t.userFinD === null) setMultFullFocus('fd');
-                return;
-            }
-            const g = getGCD(t.rawN, t.rawD);
-            const expN = t.rawN / g, expD = t.rawD / g;
-            if (t.userFinN !== expN || t.userFinD !== expD) return handleResult(false, `${t.userFinN}/${t.userFinD}`);
-
-            t.rawN = expN; t.rawD = expD;
-            if (t.rawN >= t.rawD) {
-                t.phase = 'mixed';
-                this.render(t);
-                return;
-            }
-            return handleResult(true, `${expN}/${expD}`);
+            return FracHelper.enterReduce(t, this, 'mf-work', 'inp-mf');
         }
         if (t.phase === 'mixed') {
-            const expW = Math.floor(t.rawN / t.rawD), expN = t.rawN % t.rawD;
-            if (expN === 0) {
-                if (t.userFinW === null) return;
-                return handleResult(t.userFinW === expW, `${t.userFinW}`);
-            }
-            if (t.userFinW === null || t.userFinN === null) {
-                if (t.userFinW !== null && t.userFinN === null) setMultFullFocus('fn');
-                return;
-            }
-            const isOk = (t.userFinW === expW && t.userFinN === expN);
-            return handleResult(isOk, `${t.userFinW} ${t.userFinN}/${t.rawD}`);
+            return FracHelper.enterMixed(t, 'mf-work', 'inp-mf');
         }
     },
     getErrorEl(t) {
         return document.getElementById(t.phase === 'cross' ? 'inp-mf-div' : `inp-mf-${state.inputFocus}`);
     },
     onReveal(t) {
-        const rawN = t.state.n0 * t.state.n1, rawD = t.state.d0 * t.state.d1;
-        const g = getGCD(rawN, rawD), rn = rawN / g, rd = rawD / g;
-        const w = Math.floor(rn / rd), rem = rn % rd;
-        const ansStr = rem === 0 ? `${w}` : (w > 0 ? `${w} ${rem}/${rd}` : `${rem}/${rd}`);
+        const ansStr = FracHelper.formatReduced(t.state.n0 * t.state.n1, t.state.d0 * t.state.d1);
         document.getElementById('ui-retry').innerText = `Правильный ответ: ${ansStr}`;
     }
 };
 
 function setMultFullFocus(f) {
-    state.inputFocus = f; state.currentInput = '';
-    document.querySelectorAll('#mf-work .input-active').forEach(e => e.classList.remove('input-active'));
-    const el = document.getElementById('inp-mf-' + f);
-    if (el) el.classList.add('input-active');
+    FracHelper.setFocus('mf-work', 'inp-mf', f);
 }
 
 function selMultCross(id) {

@@ -56,3 +56,127 @@ function pickGoodDenominators(maxLcm = 60) {
     }
     return [4, 6, 12];
 }
+
+// Общие хелперы для многошаговых тем с дробями (mixed_add, mult_full, div_full)
+const FracHelper = {
+    setFocus(workId, prefix, field) {
+        state.inputFocus = field;
+        state.currentInput = '';
+        document.querySelectorAll(`#${workId} .input-active`).forEach(e => e.classList.remove('input-active'));
+        const el = document.getElementById(`${prefix}-${field}`);
+        if (el) el.classList.add('input-active');
+    },
+
+    formatReduced(totalNum, den) {
+        const g = getGCD(totalNum, den);
+        const rn = totalNum / g, rd = den / g;
+        const w = Math.floor(rn / rd), rem = rn % rd;
+        if (rem === 0) return `${w}`;
+        return w > 0 ? `${w} ${rem}/${rd}` : `${rem}/${rd}`;
+    },
+
+    renderReduce(t, box, { workId, prefix, title }) {
+        t.userFinN = null;
+        t.userFinD = null;
+        state.inputFocus = 'fn';
+        const rawW = t.rawW || 0;
+        const rawPreview = fmtMixedHTML(rawW, t.rawN, t.rawD);
+        const fixedWhole = rawW > 0 ? `<span class="frac-whole" style="font-size:2.2rem;">${rawW}</span>` : '';
+
+        box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
+                ${title}
+            </div>
+            <div class="frac-block" style="font-size:2rem; align-items:center;">
+                ${rawPreview} <span style="margin:0 10px;">=</span>
+                ${fixedWhole}
+                <div class="input-frac" style="font-size:1.6rem;">
+                    <div class="input-num input-active" id="${prefix}-fn" onclick="FracHelper.setFocus('${workId}','${prefix}','fn')" style="min-width:52px; min-height:44px;">?</div>
+                    <div class="input-den" id="${prefix}-fd" onclick="FracHelper.setFocus('${workId}','${prefix}','fd')" style="min-width:52px; min-height:44px;">?</div>
+                </div>
+            </div>`;
+    },
+
+    renderMixed(t, box, { workId, prefix }) {
+        const exactWhole = (t.rawN % t.rawD === 0);
+        const rawW = t.rawW || 0;
+        const rawPreview = fmtMixedHTML(rawW, t.rawN, t.rawD);
+        t.userFinW = null;
+        t.userFinN = exactWhole ? 0 : null;
+        state.inputFocus = 'fw';
+
+        if (exactWhole) {
+            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
+                    ✅ Числитель делится на знаменатель нацело! Введи целое число:
+                </div>
+                <div class="frac-block" style="font-size:2rem; align-items:center;">
+                    ${rawPreview} <span style="margin:0 10px;">=</span>
+                    <div class="input-whole input-active" id="${prefix}-fw" style="min-width:60px; min-height:52px; font-size:1.8rem;">?</div>
+                </div>`;
+        } else {
+            box.innerHTML = `<div style="background:#eafaf1; border:1px solid var(--success); color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.9rem; margin-bottom:10px; text-align:center;">
+                    ✅ Теперь выдели целую часть:
+                </div>
+                <div class="frac-block" style="font-size:2rem; align-items:center;">
+                    ${rawPreview} <span style="margin:0 10px;">=</span>
+                    <div class="input-whole input-active" id="${prefix}-fw" onclick="FracHelper.setFocus('${workId}','${prefix}','fw')" style="min-width:55px; min-height:52px; font-size:1.7rem; margin-right:6px;">?</div>
+                    <div class="input-frac" style="font-size:1.5rem;">
+                        <div class="input-num" id="${prefix}-fn" onclick="FracHelper.setFocus('${workId}','${prefix}','fn')" style="min-width:48px; min-height:40px;">?</div>
+                        <div class="frac-den" style="min-width:48px; min-height:40px; color:var(--text);">${t.rawD}</div>
+                    </div>
+                </div>`;
+        }
+    },
+
+    onFinalNum(t, prefix) {
+        const el = document.getElementById(`${prefix}-${state.inputFocus}`);
+        if (el) el.innerText = state.currentInput;
+        if (state.inputFocus === 'fw') t.userFinW = parseInt(state.currentInput);
+        if (state.inputFocus === 'fn') t.userFinN = parseInt(state.currentInput);
+        if (state.inputFocus === 'fd') t.userFinD = parseInt(state.currentInput);
+    },
+
+    onFinalClear(t, prefix, allowClearDen = true) {
+        const el = document.getElementById(`${prefix}-${state.inputFocus}`);
+        if (el) el.innerText = '?';
+        if (state.inputFocus === 'fw') t.userFinW = null;
+        if (state.inputFocus === 'fn') t.userFinN = null;
+        if (state.inputFocus === 'fd' && allowClearDen) t.userFinD = null;
+    },
+
+    enterReduce(t, topic, workId, prefix) {
+        if (t.userFinN === null || t.userFinD === null) {
+            if (t.userFinN !== null && t.userFinD === null) this.setFocus(workId, prefix, 'fd');
+            return;
+        }
+        const g = getGCD(t.rawN, t.rawD);
+        const expN = t.rawN / g, expD = t.rawD / g;
+        if (t.userFinN !== expN || t.userFinD !== expD) return handleResult(false, `${t.userFinN}/${t.userFinD}`);
+
+        t.rawN = expN;
+        t.rawD = expD;
+        if (t.rawN >= t.rawD) {
+            t.phase = 'mixed';
+            topic.render(t);
+            return;
+        }
+        const rawW = t.rawW || 0;
+        const ansStr = rawW > 0 ? `${rawW} ${expN}/${expD}` : `${expN}/${expD}`;
+        return handleResult(true, ansStr);
+    },
+
+    enterMixed(t, workId, prefix) {
+        const rawW = t.rawW || 0;
+        const expW = rawW + Math.floor(t.rawN / t.rawD);
+        const expN = t.rawN % t.rawD;
+        if (expN === 0) {
+            if (t.userFinW === null) return;
+            return handleResult(t.userFinW === expW, `${t.userFinW}`);
+        }
+        if (t.userFinW === null || t.userFinN === null) {
+            if (t.userFinW !== null && t.userFinN === null) this.setFocus(workId, prefix, 'fn');
+            return;
+        }
+        const isOk = (t.userFinW === expW && t.userFinN === expN);
+        return handleResult(isOk, `${t.userFinW} ${t.userFinN}/${t.rawD}`);
+    }
+};
