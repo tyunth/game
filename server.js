@@ -111,14 +111,18 @@ db.serialize(() => {
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	)`);
 
-    // Бэкфилл достижения hittite_seeker для учеников, которые уже ответили на карту ранее
-    db.all("SELECT g.student_id, s.achievements FROM hittite_guesses g JOIN students s ON s.id = g.student_id", [], (err, rows) => {
+    // Бэкфилл достижений hittite_seeker и hittite_bullseye для учеников, ответивших на карту ранее
+    db.all("SELECT g.student_id, g.distance_km, s.achievements FROM hittite_guesses g JOIN students s ON s.id = g.student_id", [], (err, rows) => {
         if (err || !rows) return;
         rows.forEach(r => {
             let achs = [];
             try { achs = JSON.parse(r.achievements || '[]'); } catch (e) {}
-            if (!achs.includes('hittite_seeker')) {
-                achs.push('hittite_seeker');
+            let changed = false;
+            if (!achs.includes('hittite_seeker')) { achs.push('hittite_seeker'); changed = true; }
+            if (r.distance_km !== null && r.distance_km <= 250 && !achs.includes('hittite_bullseye')) {
+                achs.push('hittite_bullseye'); changed = true;
+            }
+            if (changed) {
                 db.run("UPDATE students SET achievements = ? WHERE id = ?", [JSON.stringify(achs), r.student_id]);
             }
         });
@@ -150,6 +154,17 @@ const shiftDateStr = (dateStr, deltaDays) => {
 };
 const getTodayDate = () => formatAlmatyDate(new Date());
 const getYesterdayDate = () => shiftDateStr(getTodayDate(), -1);
+function getAlmatyMinutesNow() {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Almaty',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    }).formatToParts(new Date());
+    const h = Number(parts.find(p => p.type === 'hour').value) % 24;
+    const m = Number(parts.find(p => p.type === 'minute').value);
+    return h * 60 + m;
+}
 
 // Выполняет список асинхронных задач и вызывает done, когда все завершены
 function runAsync(tasks, done) {
@@ -178,6 +193,7 @@ const TOPICS_META = {
     fraction_div_full:      { title: 'Деление дробей',          active: true, jeweler: true }
 };
 const ACTIVE_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].active);
+const ARCHIVE_TOPICS = Object.keys(TOPICS_META).filter(id => !TOPICS_META[id].active);
 const JEWELER_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].jeweler);
 const TOPIC_NAMES = Object.fromEntries(Object.entries(TOPICS_META).map(([id, m]) => [id, m.title]));
 
@@ -204,40 +220,66 @@ function getWeekInfo(offset = 0) {
 }
 
 const ACHIEVEMENTS = {
-    socializer:     { icon: '🤝', title: 'Связной',          desc: 'Разбудить одноклассника по ссылке.' },
-    first_gold:     { icon: '🥇', title: 'Золотой старт',    desc: 'Получить первую золотую медаль.' },
-    flawless:       { icon: '🛡️', title: 'Ни царапины',       desc: 'Золото без единой ошибки и без подсказок.' },
-    on_edge:        { icon: '😰', title: 'На волоске',        desc: 'Золото, совершив две ошибки (осталось одно сердечко).' },
-    universal:      { icon: '🎓', title: 'Универсал',         desc: 'Золото по всем актуальным темам за один день.' },
-    marathon:       { icon: '🏃', title: 'Марафонец',         desc: 'Стрик 7 дней подряд в одной теме.' },
-    first_session:  { icon: '🚀', title: 'Первый шаг',        desc: 'Завершить первую тренировку.' },
-    no_hints:       { icon: '💡', title: 'Самостоятельный',   desc: 'Завершить тренировку без единой подсказки.' },
-    streak_3:       { icon: '🔥', title: 'В ударе',           desc: 'Заниматься 3 дня подряд.' },
-    streak_30:      { icon: '🗓️', title: 'Месяц дисциплины',  desc: 'Заниматься 30 дней подряд.' },
-    hundred:        { icon: '💯', title: 'Сотник',            desc: 'Сыграть 100 тренировок.' },
-    curious:        { icon: '🤔', title: 'Любопытный',        desc: 'Нажать на запрещённый калькулятор.' },
-    stubborn:       { icon: '🐂', title: 'Упрямый танк',      desc: 'Решить пример через большой общий знаменатель вместо НОК.' },
-    accountant:     { icon: '🏦', title: 'Бухгалтер',         desc: 'Безошибочно занять единицу у целого числа 3 раза за одну сессию.' },
-    jeweler:        { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении, сложении/вычитании, умножении или делении без подсказок.' },
-    hittite_seeker: { icon: '🗺️', title: 'По следам хеттов',  desc: 'Отметить Хеттское царство на карте.' }
+    socializer:       { icon: '🤝', title: 'Связной',           desc: 'Разбудить одноклассника по ссылке.' },
+    first_gold:       { icon: '🥇', title: 'Золотой старт',     desc: 'Получить первую золотую медаль.' },
+    flawless:         { icon: '🛡️', title: 'Ни царапины',       desc: 'Золото без единой ошибки и без подсказок.' },
+    on_edge:          { icon: '😰', title: 'На волоске',        desc: 'Золото, совершив две ошибки (осталось одно сердечко).' },
+    universal:        { icon: '🎓', title: 'Универсал',         desc: 'Золото по всем актуальным темам за один день.' },
+    marathon:         { icon: '🏃', title: 'Марафонец',         desc: 'Стрик 7 дней подряд в одной теме.' },
+    first_session:    { icon: '🚀', title: 'Первый шаг',        desc: 'Завершить первую тренировку.' },
+    no_hints:         { icon: '💡', title: 'Самостоятельный',   desc: 'Завершить тренировку без единой подсказки.' },
+    streak_3:         { icon: '🔥', title: 'В ударе',           desc: 'Заниматься 3 дня подряд.' },
+    streak_30:        { icon: '🗓️', title: 'Месяц дисциплины',  desc: 'Заниматься 30 дней подряд.' },
+    hundred:          { icon: '💯', title: 'Сотник',            desc: 'Сыграть 100 тренировок.' },
+    gold_25:          { icon: '🏅', title: 'Золотой запас',     desc: 'Набрать 25 золотых медалей за всё время.' },
+    gold_50:          { icon: '👑', title: 'Коллекционер золота', desc: 'Набрать 50 золотых медалей за всё время.' },
+    curious:          { icon: '🤔', title: 'Любопытный',        desc: 'Нажать на запрещённый калькулятор.' },
+    stubborn:         { icon: '🐂', title: 'Упрямый танк',      desc: 'Решить пример через большой общий знаменатель вместо НОК.' },
+    tiny_steps:       { icon: '🐢', title: 'По кусочкам',       desc: 'Сократить одну большую дробь постепенно за 3 и более шага.' },
+    cross_sniper:     { icon: '🎯', title: 'Снайпер сокращений', desc: 'Сократить крест-накрест сразу на максимальный НОД 3 раза за одну сессию.' },
+    accountant:       { icon: '🏦', title: 'Бухгалтер',         desc: 'Безошибочно занять единицу у целого числа 3 раза за одну сессию.' },
+    jeweler:          { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении, сложении/вычитании, умножении или делении без подсказок.' },
+    mirror_master:    { icon: '🔄', title: 'Перевёртыш',        desc: 'Пройти «Взаимно-обратные дроби» на золото без ошибок и без подсказок.' },
+    div_flawless:     { icon: '➗', title: 'Мастер переворота', desc: 'Пройти «Деление дробей» на золото без единой ошибки.' },
+    archive_master:   { icon: '🏛️', title: 'Археолог',          desc: 'Получить золото по 3 разным темам из архива.' },
+    bookworm:         { icon: '📖', title: 'Читатель правил',   desc: 'Открыть правило или таблицу в тренировке и взять золото без единой ошибки.' },
+    revenge:          { icon: '🔁', title: 'Реванш',            desc: 'Взять золото в теме сразу после тренировки с серебром.' },
+    weekend_hero:     { icon: '🗓️', title: 'Без выходных',      desc: 'Взять по золоту и в субботу, и в воскресенье на одной неделе.' },
+    early_bird:       { icon: '🌅', title: 'Жаворонок',         desc: 'Завершить тренировку утром с 06:00 до 08:15.', secret: true },
+    night_owl:        { icon: '🦉', title: 'Полуночник',        desc: 'Завершить тренировку поздно вечером после 21:00.', secret: true },
+    xmas_spirit:      { icon: '🎄', title: 'Новогодний вайб',   desc: 'Нажать на подарок, мандаринку и ёлочку на карте.' },
+    hittite_seeker:   { icon: '🗺️', title: 'По следам хеттов',  desc: 'Отметить Хеттское царство на карте.' },
+    hittite_bullseye: { icon: '🏹', title: 'В яблочко!',        desc: 'Отметить Хеттское царство с точностью до 250 км.' }
 };
 
 // Правила выдачи: [id, условие]
 const ACH_CHECKS = [
-    ['first_gold',    c => c.medal === 'gold'],
-    ['flawless',      c => c.medal === 'gold' && c.heartsLeft === 3 && c.hints === 0],
-    ['on_edge',       c => c.medal === 'gold' && c.heartsLeft === 1],
-    ['universal',     c => c.goldTopicsToday >= TOPICS_COUNT],
-    ['marathon',      c => c.topicStreak >= 7],
-    ['first_session', c => c.games >= 1],
-    ['no_hints',      c => c.hints === 0],
-    ['streak_3',      c => c.newStreak >= 3],
-    ['streak_30',     c => c.newStreak >= 30],
-    ['hundred',       c => c.games >= 100],
-    ['curious',       c => c.triedCalculator],
-    ['stubborn',      c => c.flags.includes('stubborn')],
-    ['accountant',    c => c.flags.includes('accountant')],
-    ['jeweler',       c => c.medal === 'gold' && c.hints === 0 && JEWELER_TOPICS.includes(c.topicId)]
+    ['first_gold',     c => c.medal === 'gold'],
+    ['flawless',       c => c.medal === 'gold' && c.heartsLeft === 3 && c.hints === 0],
+    ['on_edge',        c => c.medal === 'gold' && c.heartsLeft === 1],
+    ['universal',      c => c.goldTopicsToday >= TOPICS_COUNT],
+    ['marathon',       c => c.topicStreak >= 7],
+    ['first_session',  c => c.games >= 1],
+    ['no_hints',       c => c.hints === 0],
+    ['streak_3',       c => c.newStreak >= 3],
+    ['streak_30',      c => c.newStreak >= 30],
+    ['hundred',        c => c.games >= 100],
+    ['gold_25',        c => c.totalGolds >= 25],
+    ['gold_50',        c => c.totalGolds >= 50],
+    ['curious',        c => c.triedCalculator],
+    ['stubborn',       c => c.flags.includes('stubborn')],
+    ['tiny_steps',     c => c.flags.includes('tiny_steps')],
+    ['cross_sniper',   c => c.flags.includes('cross_sniper')],
+    ['accountant',     c => c.flags.includes('accountant')],
+    ['jeweler',        c => c.medal === 'gold' && c.hints === 0 && JEWELER_TOPICS.includes(c.topicId)],
+    ['mirror_master',  c => c.topicId === 'fraction_reciprocal' && c.medal === 'gold' && c.heartsLeft === 3 && c.hints === 0],
+    ['div_flawless',   c => c.topicId === 'fraction_div_full' && c.medal === 'gold' && c.heartsLeft === 3],
+    ['archive_master', c => c.archiveGolds >= 3],
+    ['bookworm',       c => c.medal === 'gold' && c.heartsLeft === 3 && c.flags.includes('used_ref')],
+    ['revenge',        c => c.prevTopicMedal === 'silver' && c.medal === 'gold'],
+    ['weekend_hero',   c => c.weekendGoldDays >= 2],
+    ['early_bird',     c => c.almatyMins >= 360 && c.almatyMins <= 495],
+    ['night_owl',      c => c.almatyMins >= 1260 || c.almatyMins < 300]
 ];
 
 function evaluateAchievements(ctx, owned) {
@@ -247,7 +289,21 @@ function evaluateAchievements(ctx, owned) {
 }
 
 app.get('/api/achievements', (req, res) => {
-    res.json(Object.entries(ACHIEVEMENTS).map(([id, a]) => ({ id, ...a })));
+    const sid = req.query.studentId;
+    const buildList = (owned) => Object.entries(ACHIEVEMENTS).map(([id, a]) => ({
+        id,
+        icon: a.icon,
+        title: a.title,
+        secret: !!a.secret,
+        desc: (a.secret && !owned.includes(id)) ? 'Секретное достижение — описание откроется после получения.' : a.desc
+    }));
+
+    if (!sid) return res.json(buildList([]));
+    db.get("SELECT achievements FROM students WHERE id = ?", [sid], (err, row) => {
+        let owned = [];
+        try { owned = JSON.parse((row && row.achievements) || '[]'); } catch (e) {}
+        res.json(buildList(owned));
+    });
 });
 
 app.get('/api/topics-config', (req, res) => {
@@ -371,54 +427,87 @@ app.post('/api/save-result', (req, res) => {
         const currentXp = student.xp || 0;
         const owned = JSON.parse(student.achievements || '[]');
 
-        // Считаем, сколько раз сегодня ученик уже прошел ЭТУ тему на золото
-        db.get("SELECT COUNT(*) as count FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold'", 
-        [studentId, topicId, today], (err, rowCount) => {
-            
-            const winsToday = rowCount ? rowCount.count : 0;
-            let earnedXp = 0;
-            
-            // Логика убывающего фарма (кап)
-            if (medal === 'gold') {
-                if (winsToday === 0) earnedXp = 100;
-                else if (winsToday === 1) earnedXp = 50;
-                else earnedXp = 10;
-            } else {
-                earnedXp = 15; // За тренировку без победы даем утешительные крохи
-            }
-            
-            const newXp = currentXp + earnedXp;
+        // Считаем предыдущую медаль в теме (для реванша) и количество золотых за сегодня (для капа XP)
+        db.get("SELECT medal FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY id DESC LIMIT 1", [studentId, topicId], (ePrev, prevRow) => {
+            const prevTopicMedal = prevRow ? prevRow.medal : null;
 
-            // 1) Сохраняем сессию
-            db.run("INSERT INTO sessions (student_id, topic_id, date, medal, score, hints_used, device_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [studentId, topicId, today, medal, score, hints, deviceHash || null], () => {
+            db.get("SELECT COUNT(*) as count FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold'",
+            [studentId, topicId, today], (err, rowCount) => {
+                const winsToday = rowCount ? rowCount.count : 0;
+                let earnedXp = 0;
 
-                // 2) Обновляем стрик по теме
-                db.get("SELECT streak, last_played_date FROM topic_progress WHERE student_id = ? AND topic_id = ?",
-                    [studentId, topicId], (err2, tp) => {
-                    let topicStreak = 1;
-                    if (tp) {
-                        if (tp.last_played_date === today) topicStreak = tp.streak;
-                        else if (tp.last_played_date === yesterday) topicStreak = tp.streak + 1;
-                    }
-                    db.run("INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
-                        [studentId, topicId, topicStreak, today], () => {
-                        
-                        if (deviceHash) db.run("UPDATE student_devices SET sessions = sessions + 1, last_seen = ? WHERE student_id = ? AND device_hash = ?", [today, studentId, deviceHash]);
+                // Логика убывающего фарма (кап)
+                if (medal === 'gold') {
+                    if (winsToday === 0) earnedXp = 100;
+                    else if (winsToday === 1) earnedXp = 50;
+                    else earnedXp = 10;
+                } else {
+                    earnedXp = 15; // За тренировку без победы даем утешительные крохи
+                }
 
-                        // 3) Достижения и сохранение XP
-                        const ctx = { topicId, medal, hints, heartsLeft, topicStreak, newStreak, games: 0, goldTopicsToday: 0, triedCalculator: false, flags };
-                        runAsync([
-                            next => db.get("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ?", [studentId], (e, r) => { ctx.games = r.c || 0; next(); }),
-                            next => db.get("SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND date = ? AND medal = 'gold'", [studentId, today], (e, r) => { ctx.goldTopicsToday = r.c || 0; next(); }),
-                            next => db.get("SELECT COUNT(*) AS c FROM logs WHERE student_id = ? AND action = 'open_calculator'", [studentId], (e, r) => { ctx.triedCalculator = (r.c || 0) > 0; next(); })
-                        ], () => {
-                            const newlyUnlocked = evaluateAchievements(ctx, owned);
-                            const all = owned.concat(newlyUnlocked);
-                            
-                            db.run("UPDATE students SET streak = ?, last_played_date = ?, achievements = ?, xp = ? WHERE id = ?",
-                                [newStreak, today, JSON.stringify(all), newXp, studentId], () => {
-                                res.json({ success: true, newAchievements: newlyUnlocked, earnedXp, newXp });
+                const newXp = currentXp + earnedXp;
+
+                // 1) Сохраняем сессию
+                db.run("INSERT INTO sessions (student_id, topic_id, date, medal, score, hints_used, device_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [studentId, topicId, today, medal, score, hints, deviceHash || null], () => {
+
+                    // 2) Обновляем стрик по теме
+                    db.get("SELECT streak, last_played_date FROM topic_progress WHERE student_id = ? AND topic_id = ?",
+                        [studentId, topicId], (err2, tp) => {
+                        let topicStreak = 1;
+                        if (tp) {
+                            if (tp.last_played_date === today) topicStreak = tp.streak;
+                            else if (tp.last_played_date === yesterday) topicStreak = tp.streak + 1;
+                        }
+                        db.run("INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
+                            [studentId, topicId, topicStreak, today], () => {
+
+                            if (deviceHash) db.run("UPDATE student_devices SET sessions = sessions + 1, last_seen = ? WHERE student_id = ? AND device_hash = ?", [today, studentId, deviceHash]);
+
+                            // 3) Достижения и сохранение XP
+                            const { mondayStr, sundayStr } = getWeekInfo(0);
+                            const saturdayStr = shiftDateStr(mondayStr, 5);
+                            const isWeekendGold = (medal === 'gold') && (today === saturdayStr || today === sundayStr);
+                            const almatyMins = getAlmatyMinutesNow();
+
+                            const ctx = {
+                                topicId, medal, hints, heartsLeft, topicStreak, newStreak,
+                                games: 0, totalGolds: 0, archiveGolds: 0, goldTopicsToday: 0,
+                                triedCalculator: false, prevTopicMedal, weekendGoldDays: 0,
+                                almatyMins, flags
+                            };
+
+                            const tasks = [
+                                next => db.get("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ?", [studentId], (e, r) => { ctx.games = r ? (r.c || 0) : 0; next(); }),
+                                next => db.get("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ? AND medal = 'gold'", [studentId], (e, r) => { ctx.totalGolds = r ? (r.c || 0) : 0; next(); }),
+                                next => db.get("SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND date = ? AND medal = 'gold'", [studentId, today], (e, r) => { ctx.goldTopicsToday = r ? (r.c || 0) : 0; next(); }),
+                                next => db.get("SELECT COUNT(*) AS c FROM logs WHERE student_id = ? AND action = 'open_calculator'", [studentId], (e, r) => { ctx.triedCalculator = (r ? (r.c || 0) : 0) > 0; next(); })
+                            ];
+
+                            if (ARCHIVE_TOPICS.length) {
+                                const ph = ARCHIVE_TOPICS.map(() => '?').join(',');
+                                tasks.push(next => db.get(
+                                    `SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND topic_id IN (${ph})`,
+                                    [studentId, ...ARCHIVE_TOPICS],
+                                    (e, r) => { ctx.archiveGolds = r ? (r.c || 0) : 0; next(); }
+                                ));
+                            }
+                            if (isWeekendGold) {
+                                tasks.push(next => db.get(
+                                    "SELECT COUNT(DISTINCT date) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND date IN (?, ?)",
+                                    [studentId, saturdayStr, sundayStr],
+                                    (e, r) => { ctx.weekendGoldDays = r ? (r.c || 0) : 0; next(); }
+                                ));
+                            }
+
+                            runAsync(tasks, () => {
+                                const newlyUnlocked = evaluateAchievements(ctx, owned);
+                                const all = owned.concat(newlyUnlocked);
+
+                                db.run("UPDATE students SET streak = ?, last_played_date = ?, achievements = ?, xp = ? WHERE id = ?",
+                                    [newStreak, today, JSON.stringify(all), newXp, studentId], () => {
+                                    res.json({ success: true, newAchievements: newlyUnlocked, earnedXp, newXp });
+                                });
                             });
                         });
                     });
@@ -988,6 +1077,26 @@ app.post('/api/claim-ping', (req, res) => {
     res.json({ success: true, message: 'Вы с другом получили по +50 XP и новую награду за возвращение в игру!' });
 });
 
+// --- ПАСХАЛКА: Новогодний вайб ---
+app.post('/api/claim-xmas', (req, res) => {
+    const { studentId } = req.body;
+    if (!studentId || typeof studentId !== 'string') return res.status(400).json({ error: 'Invalid student' });
+    db.get("SELECT achievements FROM students WHERE id = ?", [studentId], (err, student) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!student) return res.status(404).json({ error: 'Ученик не найден' });
+        let owned = [];
+        try { owned = JSON.parse(student.achievements || '[]'); } catch (e) {}
+        if (owned.includes('xmas_spirit')) {
+            return res.json({ success: true, newAchievements: [] });
+        }
+        owned.push('xmas_spirit');
+        db.run("UPDATE students SET achievements = ? WHERE id = ?", [JSON.stringify(owned), studentId], (errUpd) => {
+            if (errUpd) return res.status(500).json({ error: errUpd.message });
+            res.json({ success: true, newAchievements: ['xmas_spirit'] });
+        });
+    });
+});
+
 // 2. Сохранить или получить ответ ученика (1 попытка на ученика)
 app.get('/api/hittite-status/:studentId', (req, res) => {
     db.get('SELECT x, y, distance_km FROM hittite_guesses WHERE student_id = ?', [req.params.studentId], (err, row) => {
@@ -1030,6 +1139,10 @@ app.post('/api/hittite-guess', (req, res) => {
                 if (!owned.includes('hittite_seeker')) {
                     owned.push('hittite_seeker');
                     newAchievements.push('hittite_seeker');
+                }
+                if (distanceKm <= 250 && !owned.includes('hittite_bullseye')) {
+                    owned.push('hittite_bullseye');
+                    newAchievements.push('hittite_bullseye');
                 }
 
                 // Начисляем +30 XP за участие в декаде общественных наук и выдаём ачивку

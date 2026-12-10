@@ -3,13 +3,16 @@ let state = {
     studentId: null, deviceHash: null, mistakes: 0, locked: false,
     currentTopic: null, currentTask: null, hearts: 3, score: 0, targetScore: 5,
     hintsUsed: 0, currentInput: '', currentFactors: [], inputFocus: '',
-    startTime: 0, achievements: [], sessionFlags: [], borrowStreak: 0,
+    startTime: 0, achievements: [], sessionFlags: [], borrowStreak: 0, sniperCount: 0,
     mixedQueue: [], multQueue: [], recQueue: [], divQueue: []
 };
 
 let ACH_CATALOG = {};
 function loadAchievementsCatalog() {
-    fetch('/api/achievements').then(r => r.json()).then(list => {
+    const url = state.studentId
+        ? `/api/achievements?studentId=${encodeURIComponent(state.studentId)}`
+        : '/api/achievements';
+    fetch(url).then(r => r.json()).then(list => {
         ACH_CATALOG = {};
         list.forEach(a => { ACH_CATALOG[a.id] = a; });
     }).catch(() => {});
@@ -108,6 +111,7 @@ window.onload = () => {
         const saved = localStorage.getItem('studentId');
         if (saved && allStudents.find(s => s.id === saved)) {
             state.studentId = saved;
+            loadAchievementsCatalog();
             registerDevice();
             Logger.send('login', { auto: true });
             fetchTopicStats();
@@ -150,6 +154,7 @@ function login() {
 }
 
 function proceedLogin() {
+    loadAchievementsCatalog();
     registerDevice();
     Logger.send('login', { auto: false });
     fetchTopicStats();
@@ -311,7 +316,7 @@ function selectTopic(id) {
     state.currentTopic = topic;
     state.targetScore = topic.tasksPerSession || 5;
     state.hearts = 3; state.score = 0; state.hintsUsed = 0;
-    state.sessionFlags = []; state.borrowStreak = 0; state.mixedQueue = []; state.multQueue = []; state.recQueue = []; state.divQueue = [];
+    state.sessionFlags = []; state.borrowStreak = 0; state.sniperCount = 0; state.mixedQueue = []; state.multQueue = []; state.recQueue = []; state.divQueue = [];
 
     Logger.send('session_start', { topic: id, targetScore: state.targetScore });
     updateHearts();
@@ -480,7 +485,11 @@ function updateHearts() {
     document.getElementById('ui-hearts').innerText = '❤️'.repeat(state.hearts) + '🖤'.repeat(3 - Math.max(0, state.hearts));
 }
 
+function markUsedRef() {
+    if (!state.sessionFlags.includes('used_ref')) state.sessionFlags.push('used_ref');
+}
 function showTheoryModal() {
+    markUsedRef();
     Logger.send('show_theory', { topic: state.currentTopic && state.currentTopic.id });
     openGenericModal('Правило', state.currentTopic.theory);
 }
@@ -497,9 +506,10 @@ function showAchievements() {
     const cards = ids.map(id => {
         const a = ACH_CATALOG[id];
         const got = owned.includes(id);
+        const desc = (!got && a.secret) ? 'Секретное достижение — описание откроется после получения.' : a.desc;
         return `<div style="padding:10px; border-radius:8px; margin-bottom:6px; background:${got ? '#eafaf0' : '#f1f3f5'}; border:1px solid ${got ? '#2ecc71' : '#dee2e6'};">
             <div style="font-weight:bold;">${got ? a.icon : '🔒'} ${a.title}</div>
-            <div style="font-size:0.85rem; color:#666;">${a.desc}</div>
+            <div style="font-size:0.85rem; color:#666;">${desc}</div>
         </div>`;
     }).join('');
     const head = `<div style="margin-bottom:10px; font-weight:bold;">Получено: ${owned.length} из ${total}</div>`;
@@ -507,6 +517,7 @@ function showAchievements() {
 }
 
 function showPrimesTable() {
+    markUsedRef();
     Logger.send('open_primes_table', { topic: state.currentTopic.id });
     const primes = [2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97];
     let rows = '';
@@ -517,6 +528,7 @@ function showPrimesTable() {
 }
 
 function showMultTable() {
+    markUsedRef();
     Logger.send('open_mult_table', { topic: state.currentTopic.id });
     let html = '<div style="overflow:auto;"><table style="width:100%; border-collapse:collapse; font-size:0.9rem; text-align:center;">';
     html += '<tr><th style="padding:5px; background:#eaf1fb; border:1px solid #cbd5e1;">×</th>';
@@ -584,6 +596,7 @@ function endSession(medal) {
             const names = resp.newAchievements.map(k => ACH_CATALOG[k] ? `${ACH_CATALOG[k].icon} ${ACH_CATALOG[k].title}` : k);
             achEl.innerHTML = '🏆 Новые награды: ' + names.join(', ');
             state.achievements = (state.achievements || []).concat(resp.newAchievements);
+            loadAchievementsCatalog();
         }
     }).catch(() => {});
 }
@@ -629,6 +642,31 @@ function tapXmasItem(type) {
     toast.style.display = 'block';
     clearTimeout(xmasToastTimer);
     xmasToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 3500);
+
+    if (state.studentId && !(state.achievements || []).includes('xmas_spirit')) {
+        const key = `xmasTapped_${state.studentId}`;
+        let tapped = [];
+        try { tapped = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
+        if (!tapped.includes(type)) {
+            tapped.push(type);
+            localStorage.setItem(key, JSON.stringify(tapped));
+        }
+        if (['gift', 'mandarin', 'tree'].every(k => tapped.includes(k))) {
+            fetch('/api/claim-xmas', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ studentId: state.studentId })
+            }).then(r => r.json()).then(res => {
+                if (res && res.newAchievements && res.newAchievements.length) {
+                    state.achievements = [...new Set([...(state.achievements || []), ...res.newAchievements])];
+                    toast.innerText = `${text}\n🏆 Новая награда: ${achName('xmas_spirit')}!`;
+                    toast.style.display = 'block';
+                    clearTimeout(xmasToastTimer);
+                    xmasToastTimer = setTimeout(() => { toast.style.display = 'none'; }, 4500);
+                }
+            }).catch(() => {});
+        }
+    }
 }
 
 // Запускаем снежинки при загрузке страницы

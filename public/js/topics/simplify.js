@@ -43,6 +43,7 @@ window.TOPICS['fraction_simplify_hard'] = {
         if (!div || div <= 1 || t.num % div !== 0 || t.den % div !== 0) {
             return handleResult(false, state.currentInput);
         }
+        t.steps = (t.steps || 0) + 1;
         t.num /= div; t.den /= div;
         const fracEl = document.getElementById('ui-step-frac');
         fracEl.innerHTML = `<span class="frac-part"><span class="frac-num">${t.num}</span><span class="frac-den">${t.den}</span></span>`;
@@ -51,7 +52,12 @@ window.TOPICS['fraction_simplify_hard'] = {
 
         state.currentInput = '';
         document.getElementById('inp-step-div').innerText = '?';
-        if (getGCD(t.num, t.den) === 1) handleResult(true, div);
+        if (getGCD(t.num, t.den) === 1) {
+            if (t.steps >= 3 && !state.sessionFlags.includes('tiny_steps')) {
+                state.sessionFlags.push('tiny_steps');
+            }
+            handleResult(true, div);
+        }
     },
     getErrorEl() { return document.getElementById('inp-step-div'); },
     onReveal(t) {

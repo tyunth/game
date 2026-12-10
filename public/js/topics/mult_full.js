@@ -199,6 +199,7 @@ window.TOPICS['fraction_mult_full'] = {
             const p0 = t.sel[0], p1 = t.sel[1];
             if (t.state[p0] % div !== 0 || t.state[p1] % div !== 0) return handleResult(false, val);
 
+            FracHelper.trackCrossSniper(t.state[p0], t.state[p1], div);
             t.state[p0] /= div; t.state[p1] /= div;
             t.sel = []; state.currentInput = '';
             this.render(t);

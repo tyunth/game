@@ -178,5 +178,14 @@ const FracHelper = {
         }
         const isOk = (t.userFinW === expW && t.userFinN === expN);
         return handleResult(isOk, `${t.userFinW} ${t.userFinN}/${t.rawD}`);
+    },
+
+    trackCrossSniper(a, b, div) {
+        if (div === getGCD(a, b)) {
+            state.sniperCount = (state.sniperCount || 0) + 1;
+            if (state.sniperCount >= 3 && !state.sessionFlags.includes('cross_sniper')) {
+                state.sessionFlags.push('cross_sniper');
+            }
+        }
     }
 };
