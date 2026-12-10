@@ -4,7 +4,7 @@ let state = {
     currentTopic: null, currentTask: null, hearts: 3, score: 0, targetScore: 5,
     hintsUsed: 0, currentInput: '', currentFactors: [], inputFocus: '',
     startTime: 0, achievements: [], sessionFlags: [], borrowStreak: 0,
-    mixedQueue: [], multQueue: []
+    mixedQueue: [], multQueue: [], recQueue: [], divQueue: []
 };
 
 let ACH_CATALOG = {};
@@ -164,7 +164,8 @@ const topicNames = {
     fraction_equiv: 'Новый знаменатель', fraction_compare: 'Сравнение дробей',
     fraction_simplify: 'Простое сокращение', fraction_simplify_hard: 'Сокращение дробей',
     fraction_mult_cross: 'Умножение (Крест)', fraction_add_sub: 'Сложение и вычитание',
-    mixed_add_sub: 'Смешанные числа (+ / −)', fraction_mult_full: 'Умножение дробей'
+    mixed_add_sub: 'Смешанные числа (+ / −)', fraction_mult_full: 'Умножение дробей',
+    fraction_reciprocal: 'Взаимно-обратные дроби', fraction_div_full: 'Деление дробей'
 };
 
 function fetchTopicStats() {
@@ -310,7 +311,7 @@ function selectTopic(id) {
     state.currentTopic = topic;
     state.targetScore = topic.tasksPerSession || 5;
     state.hearts = 3; state.score = 0; state.hintsUsed = 0;
-    state.sessionFlags = []; state.borrowStreak = 0; state.mixedQueue = []; state.multQueue = [];
+    state.sessionFlags = []; state.borrowStreak = 0; state.mixedQueue = []; state.multQueue = []; state.recQueue = []; state.divQueue = [];
 
     Logger.send('session_start', { topic: id, targetScore: state.targetScore });
     updateHearts();

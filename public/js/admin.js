@@ -142,9 +142,9 @@ function renderTable() {
     tbody.innerHTML = list.map(r => {
         const status = r.today_status === 'gold' ? '✅' : (r.today_status === 'silver' ? '☑️' : '❌');
         const w = r._week;
-        const gradeBadge = w.fullActualDays >= 3
+        const gradeBadge = w.fullActualDays >= reqDays
             ? '<span style="color:#16a34a; background:#dcfce7; padding:2px 6px; border-radius:4px; font-size:0.82rem; margin-left:6px;">Оценка: 10</span>'
-            : (w.fullActualDays > 0 ? `<span style="color:#2563eb; background:#dbeafe; padding:2px 6px; border-radius:4px; font-size:0.8rem; margin-left:6px;">Зачёт: ${w.fullActualDays}/3</span>` : '');
+            : (w.fullActualDays > 0 ? `<span style="color:#2563eb; background:#dbeafe; padding:2px 6px; border-radius:4px; font-size:0.8rem; margin-left:6px;">Зачёт: ${w.fullActualDays}/${reqDays}</span>` : '');
 
         const weekCell = w.weekHtml
             ? `<details>

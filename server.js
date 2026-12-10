@@ -172,8 +172,10 @@ const TOPICS_META = {
     fraction_simplify_hard: { title: 'Сокращение дробей',       active: true, jeweler: true },
     fraction_mult_cross:    { title: 'Умножение (Крест)',       active: false },
     fraction_add_sub:       { title: 'Сложение и вычитание',    active: false, jeweler: true },
-    mixed_add_sub:          { title: 'Смешанные числа (+ / −)', active: true, jeweler: true },
-    fraction_mult_full:     { title: 'Умножение дробей',        active: true, jeweler: true }
+    mixed_add_sub:          { title: 'Смешанные числа (+ / −)', active: false, jeweler: true },
+    fraction_mult_full:     { title: 'Умножение дробей',        active: true, jeweler: true },
+    fraction_reciprocal:    { title: 'Взаимно-обратные дроби',  active: true },
+    fraction_div_full:      { title: 'Деление дробей',          active: true, jeweler: true }
 };
 const ACTIVE_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].active);
 const JEWELER_TOPICS = Object.keys(TOPICS_META).filter(id => TOPICS_META[id].jeweler);
@@ -216,7 +218,7 @@ const ACHIEVEMENTS = {
     curious:        { icon: '🤔', title: 'Любопытный',        desc: 'Нажать на запрещённый калькулятор.' },
     stubborn:       { icon: '🐂', title: 'Упрямый танк',      desc: 'Решить пример через большой общий знаменатель вместо НОК.' },
     accountant:     { icon: '🏦', title: 'Бухгалтер',         desc: 'Безошибочно занять единицу у целого числа 3 раза за одну сессию.' },
-    jeweler:        { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении, сложении/вычитании или умножении без подсказок.' },
+    jeweler:        { icon: '✂️', title: 'Ювелир',            desc: 'Золото в сокращении, сложении/вычитании, умножении или делении без подсказок.' },
     hittite_seeker: { icon: '🗺️', title: 'По следам хеттов',  desc: 'Отметить Хеттское царство на карте.' }
 };
 

@@ -44,7 +44,7 @@
         </div>
 		
         <div class="map-container">
-            <!-- АКТУАЛЬНЫЕ ТЕМЫ (3 УРОВНЯ) -->
+            <!-- АКТУАЛЬНЫЕ ТЕМЫ (4 УРОВНЯ) -->
             <div class="map-level">
                 <div class="topic-wrapper">
                     <div class="topic-node oval" id="node-fraction_simplify_hard" style="background: #8e44ad; border-color: #732d91;" onclick="clickTopic('fraction_simplify_hard')">Сокращение дробей</div>
@@ -54,15 +54,22 @@
 
             <div class="map-level">
                 <div class="topic-wrapper">
-                    <div class="topic-node oval" id="node-mixed_add_sub" style="background: #16a085; border-color: #117a65;" onclick="clickTopic('mixed_add_sub')">Смешанные числа (+ / −)</div>
-                    <div class="topic-streak-badge" id="streak-mixed_add_sub">🔥 0</div>
+                    <div class="topic-node oval" id="node-fraction_mult_full" style="background: #e67e22; border-color: #d35400;" onclick="clickTopic('fraction_mult_full')">Умножение дробей</div>
+                    <div class="topic-streak-badge" id="streak-fraction_mult_full">🔥 0</div>
                 </div>
             </div>
 
             <div class="map-level">
                 <div class="topic-wrapper">
-                    <div class="topic-node oval" id="node-fraction_mult_full" style="background: #e67e22; border-color: #d35400;" onclick="clickTopic('fraction_mult_full')">Умножение дробей</div>
-                    <div class="topic-streak-badge" id="streak-fraction_mult_full">🔥 0</div>
+                    <div class="topic-node oval" id="node-fraction_reciprocal" style="background: #2980b9; border-color: #1f618d;" onclick="clickTopic('fraction_reciprocal')">Взаимно-обратные</div>
+                    <div class="topic-streak-badge" id="streak-fraction_reciprocal">🔥 0</div>
+                </div>
+            </div>
+
+            <div class="map-level">
+                <div class="topic-wrapper">
+                    <div class="topic-node oval" id="node-fraction_div_full" style="background: #c0392b; border-color: #96281b;" onclick="clickTopic('fraction_div_full')">Деление дробей</div>
+                    <div class="topic-streak-badge" id="streak-fraction_div_full">🔥 0</div>
                 </div>
             </div>
 			
@@ -78,6 +85,12 @@
             <details style="width: 100%; text-align: center; margin-top: 10px;">
                 <summary style="display: inline-block; background: white; color: var(--primary); font-weight: bold; padding: 10px 20px; border-radius: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); cursor: pointer; list-style: none;">📦 Пройденный материал</summary>
                 <div style="padding-top: 30px; display: flex; flex-direction: column; align-items: center; gap: 35px;">
+                    <div class="map-level">
+                        <div class="topic-wrapper">
+                            <div class="topic-node oval" id="node-mixed_add_sub" style="background: #16a085; border-color: #117a65;" onclick="clickTopic('mixed_add_sub')">Смешанные числа (+ / −)</div>
+                            <div class="topic-streak-badge" id="streak-mixed_add_sub">🔥 0</div>
+                        </div>
+                    </div>
                     <div class="map-level row2">
                         <div class="topic-wrapper">
                             <div class="topic-node oval" id="node-fraction_add_sub" style="background: #2980b9; border-color: #1f618d;" onclick="clickTopic('fraction_add_sub')">Сложение и вычитание</div>
@@ -316,6 +329,8 @@
     <script src="/js/topics/simplify.js"></script>
     <script src="/js/topics/mixed_add.js"></script>
     <script src="/js/topics/mult_full.js"></script>
+    <script src="/js/topics/reciprocal.js"></script>
+    <script src="/js/topics/div_full.js"></script>
     <script src="/js/topics/archive.js"></script>
 	<script src="/js/hittite.js"></script>
 </body>
