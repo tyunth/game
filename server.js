@@ -111,6 +111,15 @@ db.serialize(() => {
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 	)`);
 
+    // Декада чемпионата мира по шахматам
+    db.run(`CREATE TABLE IF NOT EXISTS chess_attempts (
+        student_id TEXT PRIMARY KEY,
+        solved INTEGER DEFAULT 0,
+        attempts INTEGER DEFAULT 0,
+        solved_at TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`);
+
     // Бэкфилл достижений hittite_seeker и hittite_bullseye для учеников, ответивших на карту ранее
     db.all("SELECT g.student_id, g.distance_km, s.achievements FROM hittite_guesses g JOIN students s ON s.id = g.student_id", [], (err, rows) => {
         if (err || !rows) return;
@@ -249,7 +258,8 @@ const ACHIEVEMENTS = {
     night_owl:        { icon: '🦉', title: 'Полуночник',        desc: 'Завершить тренировку поздно вечером после 21:00.', secret: true },
     xmas_spirit:      { icon: '🎄', title: 'Новогодний вайб',   desc: 'Нажать на подарок, мандаринку и ёлочку на карте.' },
     hittite_seeker:   { icon: '🗺️', title: 'По следам хеттов',  desc: 'Отметить Хеттское царство на карте.' },
-    hittite_bullseye: { icon: '🏹', title: 'В яблочко!',        desc: 'Отметить Хеттское царство с точностью до 250 км.' }
+    hittite_bullseye: { icon: '🏹', title: 'В яблочко!',        desc: 'Отметить Хеттское царство с точностью до 250 км.' },
+    chess_tactician:  { icon: '♟️', title: 'Гроссмейстер',      desc: 'Решить задачу декады чемпионата мира по шахматам.' }
 };
 
 // Правила выдачи: [id, условие]
@@ -891,7 +901,8 @@ app.delete('/api/admin/students/:id', adminAuth, (req, res) => {
         next => db.run("DELETE FROM topic_progress WHERE student_id = ?", [id], () => next()),
         next => db.run("DELETE FROM logs WHERE student_id = ?", [id], () => next()),
         next => db.run("DELETE FROM student_devices WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM hittite_guesses WHERE student_id = ?", [id], () => next())
+        next => db.run("DELETE FROM hittite_guesses WHERE student_id = ?", [id], () => next()),
+        next => db.run("DELETE FROM chess_attempts WHERE student_id = ?", [id], () => next())
     ], () => {
         db.run("DELETE FROM students WHERE id = ?", [id], (err) => {
             if (err) return res.status(500).json({ error: err.message });
@@ -1172,6 +1183,104 @@ app.get('/api/hittite-heatmap', (req, res) => {
                 target: { x: 53.5, y: 30.5 },
                 count: rows.length,
                 points: rows
+            });
+        }
+    );
+});
+
+// --- ДЕКАДА ЧЕМПИОНАТА МИРА ПО ШАХМАТАМ (Мат Анастасии в 2 хода) ---
+app.get('/api/chess-status/:studentId', (req, res) => {
+    db.get('SELECT solved, attempts, solved_at FROM chess_attempts WHERE student_id = ?', [req.params.studentId], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({
+            solved: !!(row && row.solved),
+            attempts: row ? (row.attempts || 0) : 0,
+            solvedAt: row ? row.solved_at : null
+        });
+    });
+});
+
+app.post('/api/chess-attempt', (req, res) => {
+    const { studentId, move1, move2 } = req.body;
+    if (!studentId || typeof studentId !== 'string') {
+        return res.status(400).json({ error: 'Invalid student' });
+    }
+    const isCorrect = (move1 === 'h5-h7' && move2 === 'd3-h3');
+
+    db.get('SELECT achievements FROM students WHERE id = ?', [studentId], (errStud, student) => {
+        if (errStud) return res.status(500).json({ error: errStud.message });
+        if (!student) return res.status(404).json({ error: 'Ученик не найден' });
+
+        db.get('SELECT solved, attempts FROM chess_attempts WHERE student_id = ?', [studentId], (errAtt, row) => {
+            if (errAtt) return res.status(500).json({ error: errAtt.message });
+            const alreadySolved = !!(row && row.solved);
+            const nextAttempts = (row ? (row.attempts || 0) : 0) + 1;
+            const nextSolved = alreadySolved || isCorrect ? 1 : 0;
+            const firstTimeSolved = !alreadySolved && isCorrect;
+            const nowIso = new Date().toISOString();
+
+            const saveSql = row
+                ? `UPDATE chess_attempts SET attempts = ?, solved = ?, solved_at = COALESCE(solved_at, ?) WHERE student_id = ?`
+                : `INSERT INTO chess_attempts (attempts, solved, solved_at, student_id) VALUES (?, ?, ?, ?)`;
+            const solvedAtVal = firstTimeSolved ? nowIso : null;
+
+            db.run(saveSql, [nextAttempts, nextSolved, solvedAtVal, studentId], (errSave) => {
+                if (errSave) return res.status(500).json({ error: errSave.message });
+
+                if (!firstTimeSolved) {
+                    return res.json({
+                        success: true,
+                        correct: isCorrect,
+                        firstTimeSolved: false,
+                        attempts: nextAttempts,
+                        newAchievements: [],
+                        earnedXp: 0
+                    });
+                }
+
+                let owned = [];
+                try { owned = JSON.parse(student.achievements || '[]'); } catch (e) {}
+                const newAchievements = [];
+                if (!owned.includes('chess_tactician')) {
+                    owned.push('chess_tactician');
+                    newAchievements.push('chess_tactician');
+                }
+
+                db.run(
+                    `UPDATE students SET xp = COALESCE(xp, 0) + 30, achievements = ? WHERE id = ?`,
+                    [JSON.stringify(owned), studentId],
+                    (errUpd) => {
+                        if (errUpd) return res.status(500).json({ error: errUpd.message });
+                        res.json({
+                            success: true,
+                            correct: true,
+                            firstTimeSolved: true,
+                            attempts: nextAttempts,
+                            newAchievements,
+                            earnedXp: 30
+                        });
+                    }
+                );
+            });
+        });
+    });
+});
+
+app.get('/api/admin/chess', adminAuth, (req, res) => {
+    db.all(
+        `SELECT c.student_id, s.name, s.class_name, c.solved, c.attempts, c.solved_at
+         FROM chess_attempts c
+         LEFT JOIN students s ON s.id = c.student_id
+         WHERE COALESCE(s.is_test, 0) = 0
+         ORDER BY c.solved DESC, c.attempts ASC, c.solved_at ASC`,
+        [],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            const list = rows || [];
+            res.json({
+                totalTried: list.length,
+                totalSolved: list.filter(r => r.solved).length,
+                results: list
             });
         }
     );

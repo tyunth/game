@@ -514,6 +514,28 @@ document.getElementById('addClassForm').addEventListener('submit', async (e) => 
     }
 });
 
+// --- ДЕКАДА ШАХМАТ ---
+
+async function openChessAdminModal() {
+    openAdminModal('chess-admin-modal');
+    const tbody = document.getElementById('chessAdminTbody');
+    const sumEl = document.getElementById('chessAdminSummary');
+    sumEl.innerText = 'Загрузка...';
+    tbody.innerHTML = '';
+    try {
+        const data = await apiJson('/api/admin/chess');
+        sumEl.innerText = `Решили задачу: ${data.totalSolved} из ${data.totalTried} попробовавших`;
+        tbody.innerHTML = (data.results || []).map(r => `<tr>
+            <td style="text-align:left;">${esc(r.name || r.student_id)}</td>
+            <td>${esc(r.class_name || '—')}</td>
+            <td>${r.solved ? '✅ Решена' : '⏳ В процессе'}</td>
+            <td>${r.attempts || 0}</td>
+        </tr>`).join('') || '<tr><td colspan="4" style="padding:16px; color:var(--muted);">Пока нет попыток</td></tr>';
+    } catch (err) {
+        sumEl.innerText = err.message;
+    }
+}
+
 // Инициализация
 loadOverview().then(() => addStudentRow()).catch(err => {
     document.getElementById('dashboardStats').innerText = `Ошибка загрузки: ${err.message}`;

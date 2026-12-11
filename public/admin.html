@@ -15,6 +15,7 @@
         .btn-nav { border: 1px solid #cbd5e1; background: #fff; color: var(--text); padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.92rem; font-weight: 500; }
         .btn-nav:hover { background: #f1f5f9; }
         .btn-nav.hittite { background: linear-gradient(135deg, #c0392b, #e67e22); color: #fff; border: none; font-weight: 600; }
+        .btn-nav.chess { background: linear-gradient(135deg, #1e293b, #475569); color: #fef3c7; border: 1px solid #f59e0b; font-weight: 600; }
         .week-nav { display: flex; gap: 10px; align-items: center; background: #fff; padding: 6px 12px; border-radius: 8px; border: 1px solid #e2e8f0; }
         .week-nav button { background: none; border: none; font-size: 1.2rem; cursor: pointer; padding: 2px 6px; }
         .week-nav button:disabled { opacity: 0.3; cursor: default; }
@@ -57,6 +58,7 @@
     <div class="topbar">
         <div class="topbar-actions">
             <h2>Панель учителя</h2>
+            <button type="button" class="btn-nav chess" onclick="openChessAdminModal()">♟️ Шахматы (декада)</button>
             <button type="button" class="btn-nav hittite" onclick="openHittiteAdminView()">🗺️ Карта Хеттов</button>
             <button type="button" class="btn-nav" onclick="openAllSessionsModal()">📋 Прохождения (античит)</button>
             <button type="button" class="btn-nav" onclick="openDevicesModal()">📱 Устройства</button>
@@ -230,6 +232,30 @@
                 <button type="submit" class="btn-primary">Добавить</button>
             </form>
             <div id="classesList" style="display:flex; flex-direction:column; gap:6px; max-height:50vh; overflow-y:auto;"></div>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА: ДЕКАДА ШАХМАТ (РЕЗУЛЬТАТЫ) -->
+    <div id="chess-admin-modal" class="modal-overlay">
+        <div class="modal-content" style="max-width: 680px;">
+            <div class="modal-header">
+                <h3>♟️ Декада чемпионата мира по шахматам</h3>
+                <button class="btn-exit" onclick="closeAdminModal('chess-admin-modal')">✖</button>
+            </div>
+            <div id="chessAdminSummary" style="margin-bottom:10px; font-weight:bold; color:var(--primary);"></div>
+            <div style="max-height: 55vh; overflow-y: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="text-align:left;">Ученик</th>
+                            <th>Класс</th>
+                            <th>Статус</th>
+                            <th>Попыток</th>
+                        </tr>
+                    </thead>
+                    <tbody id="chessAdminTbody"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 
