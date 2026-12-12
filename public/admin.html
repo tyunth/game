@@ -61,6 +61,7 @@
             <button type="button" class="btn-nav chess" onclick="openChessAdminModal()">♟️ Шахматы (декада)</button>
             <button type="button" class="btn-nav hittite" onclick="openHittiteAdminView()">🗺️ Карта Хеттов</button>
             <button type="button" class="btn-nav" onclick="openAllSessionsModal()">📋 Прохождения (античит)</button>
+            <button type="button" class="btn-nav" onclick="openAnalyticsModal()">📉 Ошибки по фазам</button>
             <button type="button" class="btn-nav" onclick="openDevicesModal()">📱 Устройства</button>
             <button type="button" class="btn-nav" onclick="openClassesModal()">🏫 Классы</button>
         </div>
@@ -232,6 +233,40 @@
                 <button type="submit" class="btn-primary">Добавить</button>
             </form>
             <div id="classesList" style="display:flex; flex-direction:column; gap:6px; max-height:50vh; overflow-y:auto;"></div>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА: АНАЛИТИКА ОШИБОК ПО ФАЗАМ -->
+    <div id="analytics-modal" class="modal-overlay">
+        <div class="modal-content" style="max-width: 780px;">
+            <div class="modal-header">
+                <h3>📉 Карта ошибок по этапам</h3>
+                <button class="btn-exit" onclick="closeAdminModal('analytics-modal')">✖</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                <select id="analyticsClass" onchange="loadErrorAnalytics()"><option value="">Все классы</option></select>
+                <select id="analyticsDays" onchange="loadErrorAnalytics()">
+                    <option value="1">Сегодня</option>
+                    <option value="7" selected>За 7 дней</option>
+                    <option value="30">За 30 дней</option>
+                    <option value="all">За всё время</option>
+                </select>
+                <span id="analyticsSummary" style="font-size:0.9rem; font-weight:bold; color:var(--primary); margin-left:auto;"></span>
+            </div>
+            <div style="max-height: 55vh; overflow-y: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="text-align:left;">Тема</th>
+                            <th style="text-align:left;">Этап / фаза</th>
+                            <th>Ошибок</th>
+                            <th>Всего ответов</th>
+                            <th>% ошибок</th>
+                        </tr>
+                    </thead>
+                    <tbody id="analyticsTbody"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 

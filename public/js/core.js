@@ -381,6 +381,32 @@ function clearAnswer() {
     updateDisplay();
 }
 
+function backspaceAnswer() {
+    if (state.locked) return;
+    const topic = state.currentTopic;
+    if (topic && topic.id === 'factor') {
+        state.currentFactors.pop();
+        updateDisplay();
+        return;
+    }
+    if (!state.currentInput) {
+        clearAnswer();
+        return;
+    }
+    const nextVal = state.currentInput.slice(0, -1);
+    if (!nextVal) {
+        clearAnswer();
+        return;
+    }
+    if (topic && topic.onNum) {
+        state.currentInput = nextVal.slice(0, -1);
+        topic.onNum(state.currentTask, nextVal.slice(-1));
+        return;
+    }
+    state.currentInput = nextVal;
+    updateDisplay();
+}
+
 function checkAnswer() {
     if (state.locked) return;
     const topic = state.currentTopic;
@@ -417,8 +443,11 @@ function shakeElement(el) {
 
 function handleResult(isCorrect, val, customErrEl = null) {
     const timeSec = state.startTime ? +((Date.now() - state.startTime) / 1000).toFixed(1) : 0;
+    const t = state.currentTask;
     Logger.send('answer_submit', {
         topic: state.currentTopic && state.currentTopic.id,
+        phase: (t && t.phase) || null,
+        mode: (t && t.mode) || null,
         correct: !!isCorrect,
         timeSec,
         input: val !== undefined && val !== null ? String(val) : ''
@@ -495,8 +524,13 @@ function showTheoryModal() {
 }
 function showHint() {
     state.hintsUsed++;
-    Logger.send('show_hint', { topic: state.currentTopic && state.currentTopic.id });
-    openGenericModal('Умная подсказка', state.currentTask.hint);
+    const t = state.currentTask;
+    const topic = state.currentTopic;
+    Logger.send('show_hint', { topic: topic && topic.id, phase: (t && t.phase) || null });
+    const hintText = (topic && typeof topic.getHint === 'function')
+        ? topic.getHint(t)
+        : (t && typeof t.hint === 'function' ? t.hint(t) : (t && t.hint) || '');
+    openGenericModal('Умная подсказка', hintText);
 }
 
 function showAchievements() {
@@ -668,6 +702,58 @@ function tapXmasItem(type) {
         }
     }
 }
+
+// Поддержка физической клавиатуры (0–9, Backspace, Enter, Delete/Escape)
+document.addEventListener('keydown', (e) => {
+    const gameScreen = document.getElementById('game-screen');
+    if (!gameScreen || !gameScreen.classList.contains('active')) return;
+    if (document.querySelector('.modal-overlay.active')) {
+        if (e.key === 'Escape') closeModal();
+        return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (state.locked) {
+        if (e.key === 'Enter') {
+            const nextBtn = document.getElementById('btn-next');
+            if (nextBtn && nextBtn.style.display !== 'none') {
+                e.preventDefault();
+                nextAfterReveal();
+            }
+        }
+        return;
+    }
+
+    const topic = state.currentTopic;
+    const kb = (topic && topic.keyboard) || 'standard';
+    if (kb === 'compare') {
+        if (e.key === '<' || e.key === ',') { e.preventDefault(); submitCompare('<'); }
+        else if (e.key === '=') { e.preventDefault(); submitCompare('='); }
+        else if (e.key === '>' || e.key === '.') { e.preventDefault(); submitCompare('>'); }
+        return;
+    }
+    if (kb === 'prime') {
+        if (e.key === 'Backspace') { e.preventDefault(); backspaceAnswer(); }
+        else if (e.key === 'Escape' || e.key === 'Delete') { e.preventDefault(); clearAnswer(); }
+        else if (e.key === 'Enter') { e.preventDefault(); checkFactorAnswer(); }
+        return;
+    }
+    if (kb === 'standard') {
+        if (/^[0-9]$/.test(e.key)) {
+            e.preventDefault();
+            appendNum(Number(e.key));
+        } else if (e.key === 'Backspace') {
+            e.preventDefault();
+            backspaceAnswer();
+        } else if (e.key === 'Escape' || e.key === 'Delete') {
+            e.preventDefault();
+            clearAnswer();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            checkAnswer();
+        }
+    }
+});
 
 // Запускаем снежинки при загрузке страницы
 window.addEventListener('DOMContentLoaded', initSnowfall);

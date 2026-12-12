@@ -233,6 +233,13 @@ window.TOPICS['mixed_add_sub'] = {
             return FracHelper.enterMixed(t, 'mx-work', 'inp-mx');
         }
     },
+    getHint(t) {
+        if (t.phase === 'den') return `Найди общий знаменатель для ${t.d1} и ${t.d2} (например, НОК = ${t.lcm}).`;
+        if (t.phase === 'nums') return `Умножь числитель каждой дроби на недостающий множитель к знаменателю ${t.commonDen}.`;
+        if (t.phase === 'borrow') return `Займи 1 у целого числа ${t.w1}: получится ${t.w1 - 1} целых, а к числителю ${t.curN1} добавится ${t.commonDen}.`;
+        if (t.phase === 'final') return 'Посчитай отдельно целые и дробные части (если целых 0 — введи 0).';
+        return FracHelper.getPhaseHint(t);
+    },
     getErrorEl(t) {
         return document.getElementById(t.phase === 'den' ? 'inp-mx-den' : t.phase === 'borrow' ? 'inp-mx-borrow' : `inp-mx-${state.inputFocus}`);
     },

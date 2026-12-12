@@ -120,6 +120,14 @@ db.serialize(() => {
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )`);
 
+    // Приглашения друзей (защита от повторного фарма +50 XP)
+    db.run(`CREATE TABLE IF NOT EXISTS ping_claims (
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        claimed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (from_id, to_id)
+    )`);
+
     // Бэкфилл достижений hittite_seeker и hittite_bullseye для учеников, ответивших на карту ранее
     db.all("SELECT g.student_id, g.distance_km, s.achievements FROM hittite_guesses g JOIN students s ON s.id = g.student_id", [], (err, rows) => {
         if (err || !rows) return;
@@ -181,6 +189,45 @@ function runAsync(tasks, done) {
     if (!left) return done();
     tasks.forEach(fn => fn(() => { if (--left === 0) done(); }));
 };
+
+// Promise-обёртки над sqlite3 + сериализованная очередь транзакций
+const dbGet = (sql, params = []) => new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => err ? reject(err) : resolve(row));
+});
+const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []));
+});
+const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+        if (err) reject(err);
+        else resolve({ lastID: this.lastID, changes: this.changes });
+    });
+});
+const safeJsonArray = (str) => {
+    try {
+        const parsed = JSON.parse(str || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+};
+
+let txQueue = Promise.resolve();
+function withTx(fn) {
+    const run = txQueue.then(async () => {
+        await dbRun('BEGIN IMMEDIATE');
+        try {
+            const res = await fn();
+            await dbRun('COMMIT');
+            return res;
+        } catch (err) {
+            await dbRun('ROLLBACK').catch(() => {});
+            throw err;
+        }
+    });
+    txQueue = run.catch(() => {});
+    return run;
+}
 
 // --- ЕДИНЫЙ РЕЕСТР ТЕМ ---
 const TOPICS_META = {
@@ -418,113 +465,119 @@ app.get('/api/student-progress/:id', (req, res) => {
     });
 });
 
-app.post('/api/save-result', (req, res) => {
-	const { studentId, topicId, medal, score, hintsUsed, hearts, deviceHash, sessionFlags } = req.body;
-	const flags = Array.isArray(sessionFlags) ? sessionFlags : [];
+app.post('/api/save-result', async (req, res) => {
+    const { studentId, topicId, medal, score, hintsUsed, hearts, deviceHash, sessionFlags } = req.body;
+    const flags = Array.isArray(sessionFlags) ? sessionFlags : [];
     const today = getTodayDate();
     const yesterday = getYesterdayDate();
     const hints = hintsUsed || 0;
     const heartsLeft = (typeof hearts === 'number') ? hearts : 3;
 
-    db.get("SELECT streak, last_played_date, achievements, xp FROM students WHERE id = ?", [studentId], (err, student) => {
-        if (err || !student) return res.status(404).json({ error: 'Ученик не найден' });
+    try {
+        const out = await withTx(async () => {
+            const student = await dbGet("SELECT streak, last_played_date, achievements, xp FROM students WHERE id = ?", [studentId]);
+            if (!student) return { notFound: true };
 
-        let newStreak = student.streak;
-        if (student.last_played_date !== today) {
-            newStreak = (student.last_played_date === yesterday) ? student.streak + 1 : 1;
-        }
+            let newStreak = student.streak || 0;
+            if (student.last_played_date !== today) {
+                newStreak = (student.last_played_date === yesterday) ? newStreak + 1 : 1;
+            }
 
-        const currentXp = student.xp || 0;
-        const owned = JSON.parse(student.achievements || '[]');
+            const currentXp = student.xp || 0;
+            const owned = safeJsonArray(student.achievements);
 
-        // Считаем предыдущую медаль в теме (для реванша) и количество золотых за сегодня (для капа XP)
-        db.get("SELECT medal FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY id DESC LIMIT 1", [studentId, topicId], (ePrev, prevRow) => {
+            const prevRow = await dbGet(
+                "SELECT medal FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY id DESC LIMIT 1",
+                [studentId, topicId]
+            );
             const prevTopicMedal = prevRow ? prevRow.medal : null;
 
-            db.get("SELECT COUNT(*) as count FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold'",
-            [studentId, topicId, today], (err, rowCount) => {
-                const winsToday = rowCount ? rowCount.count : 0;
-                let earnedXp = 0;
+            const rowCount = await dbGet(
+                "SELECT COUNT(*) as count FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold'",
+                [studentId, topicId, today]
+            );
+            const winsToday = rowCount ? rowCount.count : 0;
 
-                // Логика убывающего фарма (кап)
-                if (medal === 'gold') {
-                    if (winsToday === 0) earnedXp = 100;
-                    else if (winsToday === 1) earnedXp = 50;
-                    else earnedXp = 10;
-                } else {
-                    earnedXp = 15; // За тренировку без победы даем утешительные крохи
-                }
+            let earnedXp = 15;
+            if (medal === 'gold') {
+                earnedXp = winsToday === 0 ? 100 : (winsToday === 1 ? 50 : 10);
+            }
+            const newXp = currentXp + earnedXp;
 
-                const newXp = currentXp + earnedXp;
+            await dbRun(
+                "INSERT INTO sessions (student_id, topic_id, date, medal, score, hints_used, device_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [studentId, topicId, today, medal, score, hints, deviceHash || null]
+            );
 
-                // 1) Сохраняем сессию
-                db.run("INSERT INTO sessions (student_id, topic_id, date, medal, score, hints_used, device_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    [studentId, topicId, today, medal, score, hints, deviceHash || null], () => {
+            const tp = await dbGet(
+                "SELECT streak, last_played_date FROM topic_progress WHERE student_id = ? AND topic_id = ?",
+                [studentId, topicId]
+            );
+            let topicStreak = 1;
+            if (tp) {
+                if (tp.last_played_date === today) topicStreak = tp.streak;
+                else if (tp.last_played_date === yesterday) topicStreak = tp.streak + 1;
+            }
+            await dbRun(
+                "INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
+                [studentId, topicId, topicStreak, today]
+            );
 
-                    // 2) Обновляем стрик по теме
-                    db.get("SELECT streak, last_played_date FROM topic_progress WHERE student_id = ? AND topic_id = ?",
-                        [studentId, topicId], (err2, tp) => {
-                        let topicStreak = 1;
-                        if (tp) {
-                            if (tp.last_played_date === today) topicStreak = tp.streak;
-                            else if (tp.last_played_date === yesterday) topicStreak = tp.streak + 1;
-                        }
-                        db.run("INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
-                            [studentId, topicId, topicStreak, today], () => {
+            if (deviceHash) {
+                await dbRun(
+                    "UPDATE student_devices SET sessions = sessions + 1, last_seen = ? WHERE student_id = ? AND device_hash = ?",
+                    [today, studentId, deviceHash]
+                );
+            }
 
-                            if (deviceHash) db.run("UPDATE student_devices SET sessions = sessions + 1, last_seen = ? WHERE student_id = ? AND device_hash = ?", [today, studentId, deviceHash]);
+            const { mondayStr, sundayStr } = getWeekInfo(0);
+            const saturdayStr = shiftDateStr(mondayStr, 5);
+            const isWeekendGold = (medal === 'gold') && (today === saturdayStr || today === sundayStr);
+            const almatyMins = getAlmatyMinutesNow();
 
-                            // 3) Достижения и сохранение XP
-                            const { mondayStr, sundayStr } = getWeekInfo(0);
-                            const saturdayStr = shiftDateStr(mondayStr, 5);
-                            const isWeekendGold = (medal === 'gold') && (today === saturdayStr || today === sundayStr);
-                            const almatyMins = getAlmatyMinutesNow();
+            const [gamesRow, goldsRow, todayGoldRow, calcRow, archRow, weekendRow] = await Promise.all([
+                dbGet("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ?", [studentId]),
+                dbGet("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ? AND medal = 'gold'", [studentId]),
+                dbGet("SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND date = ? AND medal = 'gold'", [studentId, today]),
+                dbGet("SELECT COUNT(*) AS c FROM logs WHERE student_id = ? AND action = 'open_calculator'", [studentId]),
+                ARCHIVE_TOPICS.length
+                    ? dbGet(`SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND topic_id IN (${ARCHIVE_TOPICS.map(() => '?').join(',')})`, [studentId, ...ARCHIVE_TOPICS])
+                    : Promise.resolve({ c: 0 }),
+                isWeekendGold
+                    ? dbGet("SELECT COUNT(DISTINCT date) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND date IN (?, ?)", [studentId, saturdayStr, sundayStr])
+                    : Promise.resolve({ c: 0 })
+            ]);
 
-                            const ctx = {
-                                topicId, medal, hints, heartsLeft, topicStreak, newStreak,
-                                games: 0, totalGolds: 0, archiveGolds: 0, goldTopicsToday: 0,
-                                triedCalculator: false, prevTopicMedal, weekendGoldDays: 0,
-                                almatyMins, flags
-                            };
+            const ctx = {
+                topicId, medal, hints, heartsLeft, topicStreak, newStreak,
+                games: gamesRow ? (gamesRow.c || 0) : 0,
+                totalGolds: goldsRow ? (goldsRow.c || 0) : 0,
+                archiveGolds: archRow ? (archRow.c || 0) : 0,
+                goldTopicsToday: todayGoldRow ? (todayGoldRow.c || 0) : 0,
+                triedCalculator: (calcRow ? (calcRow.c || 0) : 0) > 0,
+                prevTopicMedal,
+                weekendGoldDays: weekendRow ? (weekendRow.c || 0) : 0,
+                almatyMins,
+                flags
+            };
 
-                            const tasks = [
-                                next => db.get("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ?", [studentId], (e, r) => { ctx.games = r ? (r.c || 0) : 0; next(); }),
-                                next => db.get("SELECT COUNT(*) AS c FROM sessions WHERE student_id = ? AND medal = 'gold'", [studentId], (e, r) => { ctx.totalGolds = r ? (r.c || 0) : 0; next(); }),
-                                next => db.get("SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND date = ? AND medal = 'gold'", [studentId, today], (e, r) => { ctx.goldTopicsToday = r ? (r.c || 0) : 0; next(); }),
-                                next => db.get("SELECT COUNT(*) AS c FROM logs WHERE student_id = ? AND action = 'open_calculator'", [studentId], (e, r) => { ctx.triedCalculator = (r ? (r.c || 0) : 0) > 0; next(); })
-                            ];
+            const newlyUnlocked = evaluateAchievements(ctx, owned);
+            const all = owned.concat(newlyUnlocked);
 
-                            if (ARCHIVE_TOPICS.length) {
-                                const ph = ARCHIVE_TOPICS.map(() => '?').join(',');
-                                tasks.push(next => db.get(
-                                    `SELECT COUNT(DISTINCT topic_id) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND topic_id IN (${ph})`,
-                                    [studentId, ...ARCHIVE_TOPICS],
-                                    (e, r) => { ctx.archiveGolds = r ? (r.c || 0) : 0; next(); }
-                                ));
-                            }
-                            if (isWeekendGold) {
-                                tasks.push(next => db.get(
-                                    "SELECT COUNT(DISTINCT date) AS c FROM sessions WHERE student_id = ? AND medal = 'gold' AND date IN (?, ?)",
-                                    [studentId, saturdayStr, sundayStr],
-                                    (e, r) => { ctx.weekendGoldDays = r ? (r.c || 0) : 0; next(); }
-                                ));
-                            }
+            await dbRun(
+                "UPDATE students SET streak = ?, last_played_date = ?, achievements = ?, xp = ? WHERE id = ?",
+                [newStreak, today, JSON.stringify(all), newXp, studentId]
+            );
 
-                            runAsync(tasks, () => {
-                                const newlyUnlocked = evaluateAchievements(ctx, owned);
-                                const all = owned.concat(newlyUnlocked);
-
-                                db.run("UPDATE students SET streak = ?, last_played_date = ?, achievements = ?, xp = ? WHERE id = ?",
-                                    [newStreak, today, JSON.stringify(all), newXp, studentId], () => {
-                                    res.json({ success: true, newAchievements: newlyUnlocked, earnedXp, newXp });
-                                });
-                            });
-                        });
-                    });
-                });
-            });
+            return { success: true, newAchievements: newlyUnlocked, earnedXp, newXp };
         });
-    });
+
+        if (out.notFound) return res.status(404).json({ error: 'Ученик не найден' });
+        res.json(out);
+    } catch (err) {
+        console.error('Ошибка save-result:', err);
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // Роут для приема логов
@@ -675,97 +728,81 @@ function computeStreakFromDates(sortedDates) {
     return { streak, lastDate: sortedDates[sortedDates.length - 1] };
 }
 
-function deleteSessionsByIds(rawIds, cb) {
+async function deleteSessionsByIds(rawIds, cb) {
     const ids = [...new Set((rawIds || []).map(x => parseInt(x, 10)).filter(n => Number.isInteger(n) && n > 0))];
     if (!ids.length) return cb(null, { deleted: 0 });
 
-    const placeholders = ids.map(() => '?').join(',');
-    db.all(`SELECT id, student_id, topic_id, date, medal, device_hash FROM sessions WHERE id IN (${placeholders})`, ids, (err, rows) => {
-        if (err) return cb(err);
-        if (!rows || !rows.length) return cb(null, { deleted: 0 });
+    try {
+        const result = await withTx(async () => {
+            const placeholders = ids.map(() => '?').join(',');
+            const rows = await dbAll(`SELECT id, student_id, topic_id, date, medal, device_hash FROM sessions WHERE id IN (${placeholders})`, ids);
+            if (!rows.length) return { deleted: 0 };
 
-        const xpSubtractByStudent = {};
-        const deviceDec = {};
-        const affectedStudents = new Set();
-        const affectedTopics = new Map();
+            const xpSubtractByStudent = {};
+            const deviceDec = {};
+            const affectedStudents = new Set();
+            const affectedTopics = new Map();
 
-        // Оцениваем XP каждой удаляемой сессии по порядку её id в пределах (student, topic, date)
-        runAsync(rows.map(r => next => {
-            affectedStudents.add(r.student_id);
-            affectedTopics.set(`${r.student_id}|${r.topic_id}`, { student_id: r.student_id, topic_id: r.topic_id });
-            if (r.device_hash) {
-                const dk = `${r.student_id}|${r.device_hash}`;
-                deviceDec[dk] = (deviceDec[dk] || 0) + 1;
-            }
-            if (r.medal !== 'gold') {
-                xpSubtractByStudent[r.student_id] = (xpSubtractByStudent[r.student_id] || 0) + 15;
-                return next();
-            }
-            db.get(
-                "SELECT COUNT(*) AS cnt FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold' AND id < ?",
-                [r.student_id, r.topic_id, r.date, r.id],
-                (e2, rowCnt) => {
+            for (const r of rows) {
+                affectedStudents.add(r.student_id);
+                affectedTopics.set(`${r.student_id}|${r.topic_id}`, { student_id: r.student_id, topic_id: r.topic_id });
+                if (r.device_hash) {
+                    const dk = `${r.student_id}|${r.device_hash}`;
+                    deviceDec[dk] = (deviceDec[dk] || 0) + 1;
+                }
+                if (r.medal !== 'gold') {
+                    xpSubtractByStudent[r.student_id] = (xpSubtractByStudent[r.student_id] || 0) + 15;
+                } else {
+                    const rowCnt = await dbGet(
+                        "SELECT COUNT(*) AS cnt FROM sessions WHERE student_id = ? AND topic_id = ? AND date = ? AND medal = 'gold' AND id < ?",
+                        [r.student_id, r.topic_id, r.date, r.id]
+                    );
                     const prior = rowCnt ? rowCnt.cnt : 0;
                     const xp = prior === 0 ? 100 : (prior === 1 ? 50 : 10);
                     xpSubtractByStudent[r.student_id] = (xpSubtractByStudent[r.student_id] || 0) + xp;
-                    next();
                 }
-            );
-        }), () => {
-            db.run(`DELETE FROM sessions WHERE id IN (${placeholders})`, ids, function (delErr) {
-                if (delErr) return cb(delErr);
-                const deletedCount = this.changes || 0;
+            }
 
-                const recalcTasks = [];
+            const delRes = await dbRun(`DELETE FROM sessions WHERE id IN (${placeholders})`, ids);
 
-                Object.entries(deviceDec).forEach(([dk, cnt]) => {
-                    const [sid, dh] = dk.split('|');
-                    recalcTasks.push(next => {
-                        db.run("UPDATE student_devices SET sessions = MAX(0, sessions - ?) WHERE student_id = ? AND device_hash = ?",
-                            [cnt, sid, dh], () => next());
-                    });
-                });
+            for (const [dk, cnt] of Object.entries(deviceDec)) {
+                const [sid, dh] = dk.split('|');
+                await dbRun("UPDATE student_devices SET sessions = MAX(0, sessions - ?) WHERE student_id = ? AND device_hash = ?", [cnt, sid, dh]);
+            }
 
-                affectedStudents.forEach(sid => {
-                    recalcTasks.push(next => {
-                        db.all("SELECT DISTINCT date FROM sessions WHERE student_id = ? ORDER BY date ASC", [sid], (e, dRows) => {
-                            const { streak, lastDate } = computeStreakFromDates((dRows || []).map(x => x.date));
-                            const subXp = xpSubtractByStudent[sid] || 0;
-                            db.run(
-                                "UPDATE students SET xp = MAX(0, COALESCE(xp, 0) - ?), streak = ?, last_played_date = ? WHERE id = ?",
-                                [subXp, streak, lastDate, sid],
-                                () => next()
-                            );
-                        });
-                    });
-                });
+            for (const sid of affectedStudents) {
+                const dRows = await dbAll("SELECT DISTINCT date FROM sessions WHERE student_id = ? ORDER BY date ASC", [sid]);
+                const { streak, lastDate } = computeStreakFromDates(dRows.map(x => x.date));
+                const subXp = xpSubtractByStudent[sid] || 0;
+                await dbRun(
+                    "UPDATE students SET xp = MAX(0, COALESCE(xp, 0) - ?), streak = ?, last_played_date = ? WHERE id = ?",
+                    [subXp, streak, lastDate, sid]
+                );
+            }
 
-                affectedTopics.forEach(({ student_id, topic_id }) => {
-                    recalcTasks.push(next => {
-                        db.all(
-                            "SELECT DISTINCT date FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY date ASC",
-                            [student_id, topic_id],
-                            (e, dRows) => {
-                                const dates = (dRows || []).map(x => x.date);
-                                if (!dates.length) {
-                                    db.run("DELETE FROM topic_progress WHERE student_id = ? AND topic_id = ?", [student_id, topic_id], () => next());
-                                } else {
-                                    const { streak, lastDate } = computeStreakFromDates(dates);
-                                    db.run(
-                                        "INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
-                                        [student_id, topic_id, streak, lastDate],
-                                        () => next()
-                                    );
-                                }
-                            }
-                        );
-                    });
-                });
+            for (const { student_id, topic_id } of affectedTopics.values()) {
+                const dRows = await dbAll(
+                    "SELECT DISTINCT date FROM sessions WHERE student_id = ? AND topic_id = ? ORDER BY date ASC",
+                    [student_id, topic_id]
+                );
+                const dates = dRows.map(x => x.date);
+                if (!dates.length) {
+                    await dbRun("DELETE FROM topic_progress WHERE student_id = ? AND topic_id = ?", [student_id, topic_id]);
+                } else {
+                    const { streak, lastDate } = computeStreakFromDates(dates);
+                    await dbRun(
+                        "INSERT OR REPLACE INTO topic_progress (student_id, topic_id, streak, last_played_date) VALUES (?, ?, ?, ?)",
+                        [student_id, topic_id, streak, lastDate]
+                    );
+                }
+            }
 
-                runAsync(recalcTasks, () => cb(null, { deleted: deletedCount, affectedStudents: [...affectedStudents] }));
-            });
+            return { deleted: delRes.changes || 0, affectedStudents: [...affectedStudents] };
         });
-    });
+        cb(null, result);
+    } catch (err) {
+        cb(err);
+    }
 }
 
 app.get('/api/admin/overview', adminAuth, (req, res) => {
@@ -894,21 +931,23 @@ app.put('/api/admin/students/:id', adminAuth, (req, res) => {
     });
 });
 
-app.delete('/api/admin/students/:id', adminAuth, (req, res) => {
+app.delete('/api/admin/students/:id', adminAuth, async (req, res) => {
     const id = req.params.id;
-    runAsync([
-        next => db.run("DELETE FROM sessions WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM topic_progress WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM logs WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM student_devices WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM hittite_guesses WHERE student_id = ?", [id], () => next()),
-        next => db.run("DELETE FROM chess_attempts WHERE student_id = ?", [id], () => next())
-    ], () => {
-        db.run("DELETE FROM students WHERE id = ?", [id], (err) => {
-            if (err) return res.status(500).json({ error: err.message });
-            res.json({ success: true });
+    try {
+        await withTx(async () => {
+            await dbRun("DELETE FROM sessions WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM topic_progress WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM logs WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM student_devices WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM hittite_guesses WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM chess_attempts WHERE student_id = ?", [id]);
+            await dbRun("DELETE FROM ping_claims WHERE from_id = ? OR to_id = ?", [id, id]);
+            await dbRun("DELETE FROM students WHERE id = ?", [id]);
         });
-    });
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 app.post('/api/admin/classes', adminAuth, (req, res) => {
@@ -1041,6 +1080,74 @@ app.post('/api/admin/devices/purge', adminAuth, (req, res) => {
     ], () => res.json({ success: true }));
 });
 
+app.get('/api/admin/error-analytics', adminAuth, async (req, res) => {
+    try {
+        const daysParam = req.query.days || '7';
+        const className = (req.query.className || '').trim();
+        const where = [
+            "l.action = 'answer_submit'",
+            "COALESCE(s.is_test, 0) = 0",
+            "COALESCE(s.class_name, '') NOT IN (SELECT name FROM classes WHERE is_test = 1)"
+        ];
+        const params = [];
+
+        if (daysParam !== 'all') {
+            const daysNum = Math.max(1, Math.min(365, parseInt(daysParam, 10) || 7));
+            const sinceDate = shiftDateStr(getTodayDate(), -(daysNum - 1));
+            where.push("date(l.created_at, '+5 hours') >= ?");
+            params.push(sinceDate);
+        }
+        if (className) {
+            where.push("s.class_name = ?");
+            params.push(className);
+        }
+
+        const rows = await dbAll(
+            `SELECT l.details
+             FROM logs l
+             JOIN students s ON s.id = l.student_id
+             WHERE ${where.join(' AND ')}`,
+            params
+        );
+
+        const buckets = {};
+        let totalAnswers = 0;
+        let totalMistakes = 0;
+
+        for (const r of rows) {
+            let d = {};
+            try { d = JSON.parse(r.details || '{}'); } catch (e) {}
+            const topic = d.topic || 'unknown';
+            const phase = d.phase || 'answer';
+            const key = `${topic}|${phase}`;
+            const b = buckets[key] || (buckets[key] = {
+                topic,
+                topicTitle: TOPIC_NAMES[topic] || topic,
+                phase,
+                total: 0,
+                mistakes: 0
+            });
+            b.total++;
+            totalAnswers++;
+            if (d.correct === false) {
+                b.mistakes++;
+                totalMistakes++;
+            }
+        }
+
+        const items = Object.values(buckets)
+            .map(b => ({
+                ...b,
+                errorRate: b.total ? Math.round((b.mistakes / b.total) * 100) : 0
+            }))
+            .sort((a, b) => b.mistakes - a.mistakes || b.errorRate - a.errorRate);
+
+        res.json({ totalAnswers, totalMistakes, items });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // --- ПУБЛИЧНАЯ СТАТИСТИКА ТЕМ ---
 app.get('/api/topic-stats', (req, res) => {
     db.all(`SELECT topic_id, COUNT(*) as total, SUM(CASE WHEN medal='gold' THEN 1 ELSE 0 END) as golds, AVG(score) as avg_score
@@ -1068,24 +1175,44 @@ app.get('/api/sleeping-friends/:studentId', (req, res) => {
     });
 });
 
-// --- ПОЗОВИ ДРУГА: Начисление бонуса ---
-app.post('/api/claim-ping', (req, res) => {
+// --- ПОЗОВИ ДРУГА: Начисление бонуса (с защитой от повторного фарма) ---
+app.post('/api/claim-ping', async (req, res) => {
     const { fromId, toId } = req.body;
     if (!fromId || !toId || fromId === toId) return res.json({ success: false });
 
-    const grantBonus = (id) => {
-        db.get("SELECT xp, achievements FROM students WHERE id = ?", [id], (err, s) => {
-            if (!s) return;
-            const achs = JSON.parse(s.achievements || '[]');
-            let newXp = (s.xp || 0) + 50; // Даем по 50 XP обоим
-            if (!achs.includes('socializer')) achs.push('socializer');
-            db.run("UPDATE students SET xp = ?, achievements = ? WHERE id = ?", [newXp, JSON.stringify(achs), id]);
+    try {
+        const result = await withTx(async () => {
+            const [sFrom, sTo] = await Promise.all([
+                dbGet("SELECT id, xp, achievements FROM students WHERE id = ?", [fromId]),
+                dbGet("SELECT id, xp, achievements FROM students WHERE id = ?", [toId])
+            ]);
+            if (!sFrom || !sTo) return { success: false, message: 'Ученик не найден' };
+
+            const existing = await dbGet(
+                "SELECT 1 FROM ping_claims WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)",
+                [fromId, toId, toId, fromId]
+            );
+            if (existing) {
+                return { success: false, message: 'Бонус за это приглашение уже был получен ранее!' };
+            }
+
+            await dbRun("INSERT INTO ping_claims (from_id, to_id) VALUES (?, ?)", [fromId, toId]);
+
+            for (const s of [sFrom, sTo]) {
+                const achs = safeJsonArray(s.achievements);
+                if (!achs.includes('socializer')) achs.push('socializer');
+                await dbRun(
+                    "UPDATE students SET xp = COALESCE(xp, 0) + 50, achievements = ? WHERE id = ?",
+                    [JSON.stringify(achs), s.id]
+                );
+            }
+
+            return { success: true, message: 'Вы с другом получили по +50 XP и новую награду за возвращение в игру!' };
         });
-    };
-    
-    grantBonus(fromId);
-    grantBonus(toId);
-    res.json({ success: true, message: 'Вы с другом получили по +50 XP и новую награду за возвращение в игру!' });
+        res.json(result);
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 // --- ПАСХАЛКА: Новогодний вайб ---

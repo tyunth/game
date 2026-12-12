@@ -203,14 +203,14 @@
             <button onclick="appendNum(1)">1</button><button onclick="appendNum(2)">2</button><button onclick="appendNum(3)">3</button>
             <button onclick="appendNum(4)">4</button><button onclick="appendNum(5)">5</button><button onclick="appendNum(6)">6</button>
             <button onclick="appendNum(7)">7</button><button onclick="appendNum(8)">8</button><button onclick="appendNum(9)">9</button>
-            <button style="background: #f0f0f0;" onclick="clearAnswer()">C</button><button onclick="appendNum(0)">0</button><button style="background: var(--success); color: white;" onclick="checkAnswer()">Ввод</button>
+            <button style="background: #f0f0f0;" onclick="backspaceAnswer()" title="Стереть последнюю цифру">⌫</button><button onclick="appendNum(0)">0</button><button style="background: var(--success); color: white;" onclick="checkAnswer()">Ввод</button>
         </div>
 
         <div id="keyboard-prime" class="numpad primes" style="display: none;">
             <button onclick="appendFactor(2)">2</button><button onclick="appendFactor(3)">3</button><button onclick="appendFactor(5)">5</button><button onclick="appendFactor(7)">7</button>
             <button onclick="appendFactor(11)">11</button><button onclick="appendFactor(13)">13</button><button onclick="appendFactor(17)">17</button><button onclick="appendFactor(19)">19</button>
             <button onclick="appendFactor(23)">23</button><button onclick="appendFactor(29)">29</button><button onclick="appendFactor(31)">31</button><button onclick="appendFactor(37)">37</button>
-            <button onclick="appendFactor(41)">41</button><button onclick="appendFactor(43)">43</button><button onclick="appendFactor(47)">47</button><button style="background: #f0f0f0;" onclick="clearAnswer()">C</button>
+            <button onclick="appendFactor(41)">41</button><button onclick="appendFactor(43)">43</button><button onclick="appendFactor(47)">47</button><button style="background: #f0f0f0;" onclick="backspaceAnswer()" title="Удалить последний множитель">⌫</button>
             <button style="grid-column: span 4; background: var(--success); color: white;" onclick="checkFactorAnswer()">Готово</button>
         </div>
 

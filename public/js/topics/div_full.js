@@ -340,6 +340,9 @@ window.TOPICS['fraction_div_full'] = {
             return FracHelper.enterMixed(t, 'df-work', 'inp-df');
         }
     },
+    getHint(t) {
+        return FracHelper.getPhaseHint(t);
+    },
     getErrorEl(t) {
         return document.getElementById(t.phase === 'cross' ? 'inp-df-div' : `inp-df-${state.inputFocus}`);
     },

@@ -239,6 +239,9 @@ window.TOPICS['fraction_mult_full'] = {
             return FracHelper.enterMixed(t, 'mf-work', 'inp-mf');
         }
     },
+    getHint(t) {
+        return FracHelper.getPhaseHint(t);
+    },
     getErrorEl(t) {
         return document.getElementById(t.phase === 'cross' ? 'inp-mf-div' : `inp-mf-${state.inputFocus}`);
     },

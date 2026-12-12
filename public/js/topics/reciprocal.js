@@ -156,6 +156,12 @@ window.TOPICS['fraction_reciprocal'] = {
         const ok = (t.userN === t.expN && t.userD === t.expD);
         return handleResult(ok, `${t.userN}/${t.userD}`);
     },
+    getHint(t) {
+        if (t.phase === 'convert') return `Переведи смешанное число в неправильную дробь: ${t.w} × ${t.d} + ${t.rem}.`;
+        if (t.needsWholeOnly) return `Переверни дробь 1/${t.d}: получится целое число ${t.d} (без знаменателя 1).`;
+        if (t.d === 1) return `Для натурального числа ${t.w} (это ${t.w}/1) обратное число — 1/${t.w}.`;
+        return 'Поменяй числитель и знаменатель местами, чтобы произведение было равно 1.';
+    },
     getErrorEl() {
         return document.getElementById(`inp-rc-${state.inputFocus}`);
     },

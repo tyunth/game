@@ -64,6 +64,14 @@ async function loadOverview() {
         classNames.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     sessClass.value = classNames.includes(prevSessCls) ? prevSessCls : '';
 
+    const anaClass = document.getElementById('analyticsClass');
+    if (anaClass) {
+        const prevAnaCls = anaClass.value;
+        anaClass.innerHTML = '<option value="">Все классы</option>' +
+            classNames.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+        anaClass.value = classNames.includes(prevAnaCls) ? prevAnaCls : '';
+    }
+
     // Заполняем селекты в уже добавленных строках добавления учеников
     const optsHtml = data.classes.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
     document.querySelectorAll('#addRows select').forEach(sel => {
@@ -403,9 +411,10 @@ async function openStudentLogs(studentId, studentName) {
             const d = r.details || {};
             const mark = d.correct === true ? '✅' : (d.correct === false ? '❌' : '');
             const timeTxt = d.timeSec !== undefined ? `${d.timeSec} сек` : '—';
+            const phaseTxt = d.phase ? ` [${d.phase}]` : '';
             const detailTxt = d.input !== undefined && d.input !== ''
-                ? d.input
-                : (d.topic ? `${d.topic}${d.medal ? ' · ' + d.medal : ''}` : JSON.stringify(d));
+                ? `${d.input}${d.topic ? ` (${d.topic}${phaseTxt})` : ''}`
+                : (d.topic ? `${d.topic}${phaseTxt}${d.medal ? ' · ' + d.medal : ''}` : JSON.stringify(d));
             return `<tr class="${r.suspicious ? 'cheat-row' : ''}">
                 <td>${esc(formatAlmatyTime(r.created_at))}</td>
                 <td>${esc(r.action)} ${mark}</td>
@@ -513,6 +522,58 @@ document.getElementById('addClassForm').addEventListener('submit', async (e) => 
         alert(err.message);
     }
 });
+
+// --- АНАЛИТИКА ОШИБОК ПО ФАЗАМ ---
+
+const PHASE_LABELS = {
+    convert: 'Перевод в неправильную дробь',
+    flip: 'Переворот делителя / обратная дробь',
+    cross: 'Сокращение крест-накрест',
+    mul_raw: 'Перемножение остатков',
+    reduce: 'Финальное сокращение',
+    mixed: 'Выделение целой части',
+    den: 'Поиск общего знаменателя',
+    nums: 'Приведение числителей',
+    borrow: 'Заём 1 у целого числа',
+    sum: 'Сложение / вычитание числителей',
+    final: 'Вычисление результата',
+    answer: 'Прямой ввод ответа'
+};
+
+function openAnalyticsModal() {
+    openAdminModal('analytics-modal');
+    loadErrorAnalytics();
+}
+
+async function loadErrorAnalytics() {
+    const cls = document.getElementById('analyticsClass').value;
+    const days = document.getElementById('analyticsDays').value;
+    const tbody = document.getElementById('analyticsTbody');
+    const sumEl = document.getElementById('analyticsSummary');
+    sumEl.innerText = 'Загрузка...';
+    tbody.innerHTML = '';
+
+    const params = new URLSearchParams({ days });
+    if (cls) params.set('className', cls);
+
+    try {
+        const data = await apiJson(`/api/admin/error-analytics?${params.toString()}`);
+        const rateAll = data.totalAnswers ? Math.round((data.totalMistakes / data.totalAnswers) * 100) : 0;
+        sumEl.innerText = `Ошибок: ${data.totalMistakes} из ${data.totalAnswers} (${rateAll}%)`;
+        tbody.innerHTML = (data.items || []).map(it => {
+            const color = it.errorRate >= 40 ? '#dc2626' : (it.errorRate >= 20 ? '#d97706' : '#16a34a');
+            return `<tr>
+                <td style="text-align:left;"><b>${esc(it.topicTitle)}</b></td>
+                <td style="text-align:left;">${esc(PHASE_LABELS[it.phase] || it.phase)}</td>
+                <td><b>${it.mistakes}</b></td>
+                <td>${it.total}</td>
+                <td style="font-weight:bold; color:${color};">${it.errorRate}%</td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="5" style="padding:16px; color:var(--muted);">Пока недостаточно данных по ответам</td></tr>';
+    } catch (err) {
+        sumEl.innerText = err.message;
+    }
+}
 
 // --- ДЕКАДА ШАХМАТ ---
 
